@@ -68,12 +68,12 @@ public abstract class SearchUI {
         updateSearchItem("");
 
         //Add fill items
+        ItemStack filler = new ItemStack(Material.LIME_STAINED_GLASS_PANE);
+        ItemMeta fillerMeta = Objects.requireNonNull(filler.getItemMeta());
+        fillerMeta.setDisplayName(" ");
+        filler.setItemMeta(fillerMeta);
         for (int index : SPACE_INDEXES) {
-            ItemStack itemStack = new ItemStack(Material.LIME_STAINED_GLASS_PANE);
-            ItemMeta itemMeta = itemStack.getItemMeta();
-            Objects.requireNonNull(itemMeta).setDisplayName(" ");
-            itemStack.setItemMeta(itemMeta);
-            inventory.setItem(index, itemStack);
+            inventory.setItem(index, filler);
         }
 
         //Open first page
@@ -132,10 +132,9 @@ public abstract class SearchUI {
     }
 
     public void search(String searched) {
-        currentSearch = searched.trim();
+        currentSearch = searched == null ? "" : searched.trim();
         updateSearchItem(currentSearch);
-        if (searched.isEmpty()) {
-            searchedItems.clear();
+        if (currentSearch.isEmpty()) {
             updateAllItems();
             searchedItems = allItems;
             openPage(1);
@@ -156,6 +155,8 @@ public abstract class SearchUI {
     public void openPage(int page) {
         if (searchedItems.isEmpty()) {
             clearPage();
+            currentPage = 1;
+            updatePageArrows();
             return;
         }
         if (!UIUtil.isPageValid(searchedItems, page, SPACES)) return;

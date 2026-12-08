@@ -1,8 +1,11 @@
 placementRange: 30
 dragToMove: false
+performance:
+  maxBlocksPerTick: 4000
+  maxTickTimeMs: 6
 textSettings:
   block: quartz_block
-  fontName: Arial
+  fontName: DejaVu Sans
   fontSize: 15
   fontStyle: BOLD
   underline: false

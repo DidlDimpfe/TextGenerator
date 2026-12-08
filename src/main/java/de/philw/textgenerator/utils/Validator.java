@@ -1,32 +1,22 @@
 package de.philw.textgenerator.utils;
 
+import de.philw.textgenerator.manager.FontManager;
 import de.philw.textgenerator.ui.value.Block;
 import de.philw.textgenerator.ui.value.FontSize;
 import de.philw.textgenerator.ui.value.LineSpacing;
 import de.philw.textgenerator.ui.value.PlacementRange;
 
-import java.awt.*;
+public final class Validator {
 
-public class Validator {
+    private Validator() {
+    }
 
     public static boolean isValidFont(String font) {
-        GraphicsEnvironment graphicsEnvironment = GraphicsEnvironment.getLocalGraphicsEnvironment();
-        String[] fonts = graphicsEnvironment.getAvailableFontFamilyNames();
-        for (String string : fonts) {
-            if (string.equals(font)) {
-                return true;
-            }
-        }
-        return false;
+        return FontManager.isValidFont(font);
     }
 
     public static boolean isValidBlock(String block) {
-        try {
-            Block.valueOf(block.toUpperCase());
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
-        return true;
+        return Block.fromName(block) != null;
     }
 
     public static boolean isValidFontSize(String size) {
@@ -36,20 +26,23 @@ public class Validator {
     }
 
     public static boolean isNoInteger(String integer) {
+        if (integer == null) return true;
         try {
             Integer.parseInt(integer);
+            return false;
         } catch (NumberFormatException e) {
             return true;
         }
-        return false;
     }
 
     public static boolean isValidFontStyle(String fontStyle) {
+        if (fontStyle == null) return false;
         return fontStyle.equalsIgnoreCase("Bold") || fontStyle.equalsIgnoreCase("Italic")
                 || fontStyle.equalsIgnoreCase("BoldItalic") || fontStyle.equalsIgnoreCase("Plain");
     }
 
     public static boolean isNoValidBoolean(String bool) {
+        if (bool == null) return true;
         return !bool.trim().equalsIgnoreCase("true") && !bool.trim().equalsIgnoreCase("false");
     }
 
@@ -62,6 +55,6 @@ public class Validator {
     public static boolean isValidPlacementRange(String placementRange) {
         if (isNoInteger(placementRange)) return false;
         int number = Integer.parseInt(placementRange);
-        return Integer.parseInt(placementRange) >= PlacementRange.getMinPlaceRange() && number <= PlacementRange.getMaxPlaceRange();
+        return number >= PlacementRange.getMinPlaceRange() && number <= PlacementRange.getMaxPlaceRange();
     }
 }

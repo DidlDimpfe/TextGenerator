@@ -1,22 +1,20 @@
 package de.philw.textgenerator.ui;
 
 import de.philw.textgenerator.TextGenerator;
-import de.philw.textgenerator.manager.ConfigManager;
+import de.philw.textgenerator.font.CurrentEditedText;
+import de.philw.textgenerator.manager.PlayerSettingsManager;
 import de.philw.textgenerator.ui.value.Block;
+import de.philw.textgenerator.utils.CompatUtil;
 import de.philw.textgenerator.utils.UIUtil;
 import org.bukkit.ChatColor;
-import org.bukkit.Material;
-import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
+import java.util.Locale;
 import java.util.Objects;
-
-import static org.bukkit.ChatColor.stripColor;
 
 public class BlockSearchUI extends SearchUI {
 
@@ -26,13 +24,15 @@ public class BlockSearchUI extends SearchUI {
 
     @Override
     public ArrayList<ItemStack> getSearchedItems(String searched) {
-        ArrayList<ItemStack> searchedItems = new ArrayList<>();
+        String queryUpper = searched.toUpperCase(Locale.ROOT);
+        String queryLower = searched.toLowerCase(Locale.ROOT);
+        ArrayList<ItemStack> results = new ArrayList<>();
         for (Block block : Block.values()) {
-            if (block.name().contains(searched.toUpperCase())) {
-                searchedItems.add(getBlockItemStack(block));
+            if (block.name().contains(queryUpper) || block.getDisplay().toLowerCase(Locale.ROOT).contains(queryLower)) {
+                results.add(getBlockItemStack(block));
             }
         }
-        return searchedItems;
+        return results;
     }
 
     @Override
@@ -44,29 +44,26 @@ public class BlockSearchUI extends SearchUI {
     }
 
     private ItemStack getBlockItemStack(Block block) {
-        ItemStack itemStack = new ItemStack(Material.valueOf(block.name()));
-        ItemMeta itemMeta = Objects.requireNonNull(itemStack).getItemMeta();
+        ItemStack itemStack = new ItemStack(block.getMaterial());
+        ItemMeta itemMeta = Objects.requireNonNull(itemStack.getItemMeta());
         String display = block.getDisplay();
-        Objects.requireNonNull(itemMeta).setDisplayName(ChatColor.GREEN + display);
-        if (TextGenerator.getInstance().getTextGeneratorCommand().getCurrentEditedTexts().containsKey(uuid)) {
-            if (block == TextGenerator.getInstance().getTextGeneratorCommand().getCurrentEditedTexts().get(uuid).getTextInstance().getBlock()) {
-                itemMeta.setLore(UIUtil.getLore(ChatColor.RED, "You have already assigned this value"));
-                itemMeta.addEnchant(Enchantment.ARROW_DAMAGE, 1, true);
-                itemMeta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
-            } else {
-                itemMeta.setLore(UIUtil.getLore(ChatColor.YELLOW, "Click to change the block of your " +
-                        "current edited text to " + display));
-            }
+        itemMeta.setDisplayName(ChatColor.GREEN + display);
+
+        CurrentEditedText edited = TextGenerator.getInstance().getTextGeneratorCommand().getCurrentEditedTexts().get(uuid);
+        boolean isSelected = edited != null
+                ? block.equals(edited.getTextInstance().getBlock())
+                : block.equals(PlayerSettingsManager.getBlock(uuid));
+
+        if (isSelected) {
+            itemMeta.setLore(UIUtil.getLore(ChatColor.RED, "You have already assigned this value"));
+            CompatUtil.applySelectionGlint(itemMeta);
         } else {
-            if (block == ConfigManager.getBlock()) {
-                itemMeta.setLore(UIUtil.getLore(ChatColor.RED, "You have already assigned this value"));
-                itemMeta.addEnchant(Enchantment.ARROW_DAMAGE, 1, true);
-                itemMeta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
-            } else {
-                itemMeta.setLore(UIUtil.getLore(ChatColor.YELLOW, "Click to change the default Block to " + display));
-            }
+            itemMeta.setLore(UIUtil.getLore(ChatColor.YELLOW, edited != null
+                    ? "Click to change the block of your current edited text to " + display
+                    : "Click to change the default block to " + display));
         }
-        String data = SearchUI.BLOCK_SEARCH_UI + ";" + stripColor(block.name());
+
+        String data = SearchUI.BLOCK_SEARCH_UI + ";" + block.name();
         itemMeta.getPersistentDataContainer().set(TextGenerator.UI_DATA_KEY, PersistentDataType.STRING, data);
         itemStack.setItemMeta(itemMeta);
         return itemStack;

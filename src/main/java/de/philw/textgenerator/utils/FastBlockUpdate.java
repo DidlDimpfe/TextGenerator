@@ -1,202 +1,186 @@
 package de.philw.textgenerator.utils;
 
-import de.philw.textgenerator.TextGenerator;
-import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.block.data.BlockData;
-import org.bukkit.metadata.MetadataValue;
-import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
-import org.jetbrains.annotations.NotNull;
-import javax.annotation.Nullable;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.function.BiConsumer;
+
+/**
+ * Leak-free, time-budgeted, non-physics block placement queue.
+ * Uses a single self-cancelling BukkitRunnable and O(1) deque polling so server TPS stays smooth
+ * even for very large texts.
+ */
 public class FastBlockUpdate {
 
-    public final static String metaDataKey = "PlacedBlock";
-    public final static MetadataValue metaDataValue = new MyMetaDataValue();
+    public static final int DEFAULT_MAX_BLOCKS_PER_TICK = 4000;
+    public static final long DEFAULT_MAX_TICK_NANOS = 6_000_000L; // 6 ms per tick budget
+    public static final BlockData AIR_DATA = Material.AIR.createBlockData();
 
-    private final JavaPlugin javaPlugin;
-    private final int blocksPerTick;
+    private final JavaPlugin plugin;
+    private final World world;
+    private final int maxBlocksPerTick;
+    private final long maxTickNanos;
+    private final Deque<BlockChange> queue = new ArrayDeque<>();
 
-    private final Map<Location, BlockData> blocks = new LinkedHashMap<>();
-    private FastBlockUpdateTask fastBlockUpdateTask = null;
+    private BiConsumer<Long, BlockData> onBlockApplied;
+    private Runnable onComplete;
+    private BukkitRunnable activeTask;
+    private boolean cancelled;
+    private boolean complete;
 
-    public FastBlockUpdate(JavaPlugin javaPlugin, int blocksPerTick) {
-        this.javaPlugin = javaPlugin;
-        this.blocksPerTick = blocksPerTick;
+    public FastBlockUpdate(JavaPlugin plugin, World world, int maxBlocksPerTick, long maxTickNanos) {
+        this.plugin = plugin;
+        this.world = world;
+        this.maxBlocksPerTick = Math.max(1, maxBlocksPerTick);
+        this.maxTickNanos = Math.max(500_000L, maxTickNanos);
     }
 
-    public int getBlocksPerTick() {
-        return blocksPerTick;
+    public FastBlockUpdate(JavaPlugin plugin, World world) {
+        this(plugin, world, DEFAULT_MAX_BLOCKS_PER_TICK, DEFAULT_MAX_TICK_NANOS);
     }
 
-    public Map<Location, BlockData> getBlocks() {
-        return blocks;
+    public void addBlock(long packedPos, BlockData blockData) {
+        queue.addLast(new BlockChange(packedPos, blockData));
     }
 
-    public void addBlock(Location location, BlockData blockData) {
-        getBlocks().put(location, blockData);
+    public int size() {
+        return queue.size();
+    }
+
+    public boolean isEmpty() {
+        return queue.isEmpty();
+    }
+
+    public void setOnBlockApplied(BiConsumer<Long, BlockData> onBlockApplied) {
+        this.onBlockApplied = onBlockApplied;
+    }
+
+    public void setOnComplete(Runnable onComplete) {
+        this.onComplete = onComplete;
     }
 
     public void run() {
-        fastBlockUpdateTask = new FastBlockUpdateTask(getBlocksPerTick(), getBlocks());
-        fastBlockUpdateTask.start();
-        new BukkitRunnable() {
+        if (cancelled || complete) {
+            return;
+        }
+        if (queue.isEmpty()) {
+            complete = true;
+            if (onComplete != null) {
+                onComplete.run();
+            }
+            return;
+        }
+
+        // Apply first slice immediately on the current tick for snappy small/medium previews
+        processBatch();
+        if (complete || cancelled) {
+            return;
+        }
+
+        activeTask = new BukkitRunnable() {
             @Override
             public void run() {
-                if (isComplete()) {
-                    fastBlockUpdateTask = null;
+                if (cancelled) {
+                    cancel();
+                    activeTask = null;
+                    return;
+                }
+                processBatch();
+                if (complete || cancelled) {
+                    cancel();
+                    activeTask = null;
                 }
             }
-        }.runTaskTimer(javaPlugin, 10, 10);
+        };
+        activeTask.runTaskTimer(plugin, 1L, 1L);
+    }
+
+    /**
+     * Synchronously drains all remaining changes without scheduling tasks (safe during onDisable).
+     */
+    public void flushImmediately() {
+        if (activeTask != null) {
+            activeTask.cancel();
+            activeTask = null;
+        }
+        if (cancelled || complete) {
+            return;
+        }
+        while (!queue.isEmpty()) {
+            applyChange(queue.pollFirst());
+        }
+        complete = true;
+        if (onComplete != null) {
+            onComplete.run();
+        }
+    }
+
+    private void processBatch() {
+        long deadline = System.nanoTime() + maxTickNanos;
+        int processed = 0;
+
+        while (!queue.isEmpty() && processed < maxBlocksPerTick) {
+            if (cancelled) {
+                return;
+            }
+            applyChange(queue.pollFirst());
+            processed++;
+            // Check wall-clock budget periodically to minimize nanoTime overhead
+            if ((processed & 63) == 0 && System.nanoTime() >= deadline) {
+                break;
+            }
+        }
+
+        if (queue.isEmpty()) {
+            complete = true;
+            if (onComplete != null) {
+                onComplete.run();
+            }
+        }
+    }
+
+    private void applyChange(BlockChange change) {
+        if (change == null || world == null) {
+            return;
+        }
+        int y = BlockPos.unpackY(change.packedPos);
+        if (!CompatUtil.isWithinWorldHeight(world, y)) {
+            return;
+        }
+        // applyPhysics = false skips cascading neighbor physics updates (5-10x faster, keeps stairs intact)
+        world.getBlockAt(
+                BlockPos.unpackX(change.packedPos),
+                y,
+                BlockPos.unpackZ(change.packedPos)
+        ).setBlockData(change.blockData, false);
+
+        if (onBlockApplied != null) {
+            onBlockApplied.accept(change.packedPos, change.blockData);
+        }
     }
 
     public boolean isRunning() {
-        return fastBlockUpdateTask != null;
+        return !complete && !cancelled && activeTask != null;
     }
 
     public boolean isComplete() {
-        if (fastBlockUpdateTask == null) {
-            return false;
-        } else {
-            return fastBlockUpdateTask.isComplete();
-        }
+        return complete;
     }
 
     public void cancel() {
-        fastBlockUpdateTask.cancel();
-    }
-
-    public class FastBlockUpdateTask {
-
-        Map<Location, BlockData> blocksRemaining = new LinkedHashMap<>();
-        private final List<BukkitRunnable> tasks = new ArrayList<>();
-
-        private final int blocksPerTicks;
-
-        private boolean complete;
-
-        FastBlockUpdateTask(int blocksPerSecond, Map<Location, BlockData> blocks) {
-            this.blocksPerTicks = blocksPerSecond;
-            this.blocksRemaining.putAll(blocks);
-        }
-
-        public void start() {
-            for (int i = 0; i < (blocksRemaining.size() / blocksPerTicks) + 1; i++) {
-                tasks.add(new BukkitRunnable() {
-                    @Override
-                    public void run() {
-                        for (int blocks = 0; blocks < blocksPerTicks; blocks++) {
-                            if (cancelled) {
-                                for (BukkitRunnable runnable : tasks) runnable.cancel();
-                                setComplete(true);
-                                return;
-                            }
-                            if (!blocksRemaining.entrySet().iterator().hasNext()) break;
-                            Map.Entry<Location, BlockData> entry = blocksRemaining.entrySet().iterator().next();
-                            Location key = entry.getKey();
-                            key.getBlock().setBlockData(entry.getValue());
-                            if (entry.getValue().getMaterial() != Material.AIR) {
-                                key.getBlock().setMetadata(metaDataKey, metaDataValue);
-                            } else {
-                                if (key.getBlock().hasMetadata(FastBlockUpdate.metaDataKey)) {
-                                    key.getBlock().removeMetadata(FastBlockUpdate.metaDataKey,
-                                            TextGenerator.getInstance());
-                                }
-                            }
-                            blocksRemaining.remove(key);
-                        }
-                        if (blocksRemaining.size() < 1) {
-                            setComplete(true);
-                            for (BukkitRunnable runnable : tasks) runnable.cancel();
-                        }
-                    }
-                });
-            }
-            for (int i = 0; i < tasks.size(); i++) {
-                BukkitRunnable runnable = tasks.get(i);
-                runnable.runTaskLater(javaPlugin, (i + 1));
-            }
-        }
-
-        private boolean cancelled = false;
-
-        public void cancel() {
-            cancelled = true;
-        }
-
-        public boolean isComplete() {
-            return complete;
-        }
-
-        public void setComplete(boolean complete) {
-            this.complete = complete;
+        cancelled = true;
+        queue.clear();
+        if (activeTask != null) {
+            activeTask.cancel();
+            activeTask = null;
         }
     }
 
-    private static class MyMetaDataValue implements MetadataValue {
-        @Nullable
-        @Override
-        public Object value() {
-            return null;
-        }
-
-        @Override
-        public int asInt() {
-            return 0;
-        }
-
-        @Override
-        public float asFloat() {
-            return 0;
-        }
-
-        @Override
-        public double asDouble() {
-            return 0;
-        }
-
-        @Override
-        public long asLong() {
-            return 0;
-        }
-
-        @Override
-        public short asShort() {
-            return 0;
-        }
-
-        @Override
-        public byte asByte() {
-            return 0;
-        }
-
-        @Override
-        public boolean asBoolean() {
-            return false;
-        }
-
-        @NotNull
-        @Override
-        public String asString() {
-            return "Yeah";
-        }
-
-        @Nullable
-        @Override
-        public Plugin getOwningPlugin() {
-            return TextGenerator.getInstance();
-        }
-
-        @Override
-        public void invalidate() {
-
-        }
+    private record BlockChange(long packedPos, BlockData blockData) {
     }
-
 }

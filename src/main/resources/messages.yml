@@ -5,21 +5,21 @@ info: "♦prefix♦&l&6INFO: "
 
 generate:
   success: "♦success♦&rYou generated \"{0}\"! You can adjust it with commands and the edit menu. Do not forget to type /tg confirm when you are done."
-  deniedBecauseAlreadyEditingSomething: "♦denied♦&r You are already editing \"{0}\" so you cannot generate a new Text! Try /tg confirm/cancel/destroy to not edit it."
+  deniedBecauseAlreadyEditingSomething: "♦denied♦&rYou are already editing \"{0}\" so you cannot generate a new Text! Try /tg confirm/cancel/destroy to not edit it."
 destroy:
   success: "♦success♦&rYou destroyed \"{0}\"!"
   deniedBecauseNotEditingSomething: "♦denied♦&rYou are not editing something to destroy!"
 confirm:
-  success: "♦success♦&rYou have build \"{0}\"!"
+  success: "♦success♦&rYou have built \"{0}\"!"
   deniedBecauseNotValidPosition: "♦denied♦&rThe text \"{0}\" was destroyed, because it would override other blocks or build higher/lower than the limit!"
   deniedBecauseNotEditingSomething: "♦denied♦&rYou are not editing something to confirm!"
 openSettingsMenu:
-  denied: "♦denied♦&r You are already editing \"{0}\" so you cannot change the general Text settings! Try /tg confirm/cancel/destroy to not edit it."
+  denied: "♦denied♦&rYou are already editing \"{0}\" so you cannot change the general text settings! Try /tg confirm/cancel/destroy to not edit it."
 edit:
   openMenuDenied: "♦denied♦&rYou are not editing something to change!"
   this:
     success: "♦success♦&rYou are now editing \"{0}\"! You can adjust it with commands and the edit menu. Do not forget to type /tg confirm when you are done."
-    deniedBecauseAlreadyEditingSomething: "♦denied♦&rYou are already editing \"{0}\" so you edit another Text! Try /tg confirm/cancel/destroy to not edit it."
+    deniedBecauseAlreadyEditingSomething: "♦denied♦&rYou are already editing \"{0}\" so you cannot edit another Text! Try /tg confirm/cancel/destroy to not edit it."
     deniedBecauseNotLookingAtSomething: "♦denied♦&rYou are not looking at a previously generated Text so you cannot edit it."
     infoNotTheSameAsItWas: "♦info♦&rThe text you want to edit is not like it was before. You can reset it or remove the text from the plugin: "
 cancel:
@@ -39,7 +39,7 @@ changedValueOfCurrentText:
   deniedBecauseBlockHasNoSlabOrStairAndSpecificFontSizeIsSelected: "♦denied♦&rThe block \"{0}\" has no slab or stair to generate it so small. Pick another block or at least 9 as a font size!"
   deniedBecauseSpecificFontSizeIsSelectedButTextIsNotValid: "♦denied♦&rThe text \"{0}\" has invalid characters for the small font size. Pick another text or at least 9 as a font size!"
   deniedBecauseItWouldNotMakeADifference: "♦denied♦&rChanging the {0} to \"{1}\" would not make a difference, because a small font size is selected. Pick at least 9 as a font size!"
-  specificFontSizeInfo: "♦info♦&rYou selected a specific for Minecraft designed font size with slabs and stairs. This font size does not differ between large and lower case, and you can't change the font and font style. Pick at least 9 as a font size, if you do not want this."
+  specificFontSizeInfo: "♦info♦&rYou selected a specific for Minecraft designed font size with slabs and stairs. This font size does not differ between upper and lower case, and you can't change the font and font style. Pick at least 9 as a font size, if you do not want this."
 setText:
   success: "♦success♦&rYou changed the text to \"{0}\"!"
   deniedBecauseNotEditingSomething: "♦denied♦&rYou are not editing something to change the text!"
@@ -53,8 +53,10 @@ remove:
 reset:
   success: "♦success♦&rYou reset \"{0}\"!"
   deniedBecauseNotEditingSomething: "♦denied♦&rYou are not editing something to reset!"
-needPermissionForCommand: "♦denied♦&rYou need the \"{1}\" permission to use this command!"
+needPermissionForCommand: "♦denied♦&rYou need the \"{0}\" permission to use this command!"
 blockBreakFromCurrentEditedTextDisabled: "♦denied♦&rYou cannot destroy a block from a text that is currently edited!"
-textCannotBeBuildBecauseItWouldOverrideOtherBlocks: "♦info♦&rThe text cannot be build because it would override other Blocks. Try another Location!"
+textCannotBeBuildBecauseItWouldOverrideOtherBlocks: "♦info♦&rThe text cannot be built because it would override other blocks or exceed world height. Try another location!"
 placementRangeIndexUIDenied: "♦denied♦&rYou cannot change the distance between you and the text when \"Drag to move\" is not activated. Activate it first!"
 helpRequested: "♦info♦&rSee the available commands here: https://modrinth.com/plugin/textgenerator"
+searchChatPrompt: "♦info♦&rType your search query in chat, or type \"cancel\" to abort."
+searchChatCancelled: "♦info♦&rSearch cancelled."

@@ -148,9 +148,19 @@ public class TextInstance implements Cloneable {
     @Override
     public TextInstance clone() {
         try {
-            return (TextInstance) super.clone();
+            TextInstance copy = (TextInstance) super.clone();
+            if (this.middleLocation != null) {
+                copy.middleLocation = this.middleLocation.clone();
+            }
+            if (this.topLeftLocation != null) {
+                copy.topLeftLocation = this.topLeftLocation.clone();
+            }
+            if (this.bottomRightLocation != null) {
+                copy.bottomRightLocation = this.bottomRightLocation.clone();
+            }
+            return copy;
         } catch (CloneNotSupportedException e) {
-            throw new AssertionError();
+            throw new AssertionError(e);
         }
     }
 
@@ -257,7 +267,5 @@ public class TextInstance implements Cloneable {
             textInstance.setDragToMove(dragToMove);
             return textInstance;
         }
-
     }
-
 }
