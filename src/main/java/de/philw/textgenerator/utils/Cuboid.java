@@ -123,6 +123,10 @@ public class Cuboid implements Iterable<Block>, ConfigurationSerializable {
         return map;
     }
 
+    public String getWorldName() {
+        return this.worldName;
+    }
+
     /**
      * Get the Cuboids world.
      *

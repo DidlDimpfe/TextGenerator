@@ -1,70 +1,59 @@
 package de.philw.textgenerator.utils;
 
-import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
-import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.SkullMeta;
-import org.bukkit.profile.PlayerProfile;
-import org.bukkit.profile.PlayerTextures;
 
-import java.net.URL;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
-public class UIUtil {
+public final class UIUtil {
 
-    public static ItemStack getSkullByString(String string) {
-        ItemStack skullItemStack = new ItemStack(Material.PLAYER_HEAD);
-        SkullMeta skullItemMeta = (SkullMeta) skullItemStack.getItemMeta();
-        if (skullItemMeta == null) return skullItemStack;
+    private UIUtil() {
+    }
 
-        PlayerProfile profile = Bukkit.createPlayerProfile(UUID.randomUUID(), "CustomHead");
-        PlayerTextures textures = profile.getTextures();
+    public static ItemStack getSkullByString(String textureValue) {
+        return CompatUtil.createTexturedSkull(textureValue);
+    }
 
-        try {
-            String decoded = new String(Base64.getDecoder().decode(string));
-            String urlString = decoded.split("\"url\":\"")[1].split("\"")[0];
-            textures.setSkin(new URL(urlString));
-        } catch (Exception e) {
-            try {
-                textures.setSkin(new URL(string));
-            } catch (Exception ignored) {}
+    public static boolean isPageValid(int itemCount, int page, int spaces) {
+        if (page <= 0 || spaces <= 0) return false;
+        int lowerBound = (page - 1) * spaces;
+        return itemCount > lowerBound;
+    }
+
+    public static boolean isPageValid(List<?> items, int page, int spaces) {
+        return isPageValid(items == null ? 0 : items.size(), page, spaces);
+    }
+
+    public static int getMaxPage(int itemCount, int spaces) {
+        if (itemCount <= 0 || spaces <= 0) {
+            return 1;
         }
-
-        profile.setTextures(textures);
-        skullItemMeta.setOwnerProfile(profile);
-
-        skullItemStack.setItemMeta(skullItemMeta);
-        return skullItemStack;
+        return (itemCount + spaces - 1) / spaces;
     }
 
-    public static boolean isPageValid(List<ItemStack> items, int page, int spaces) {
-        if (page <= 0) return false;
-        int upperBound = page * spaces;
-        int lowerBound = upperBound - spaces;
-        return items.size() > lowerBound;
-    }
-
-    public static int getMaxPage(List<ItemStack> items, int spaces) {
-        return items.size() / spaces + 1;
+    public static int getMaxPage(List<?> items, int spaces) {
+        return getMaxPage(items == null ? 0 : items.size(), spaces);
     }
 
     public static List<ItemStack> getPageItems(List<ItemStack> itemStacks, int page, int spaces) {
-        int upperBound = page * spaces;
-        int lowerBound = upperBound - spaces;
-        List<ItemStack> newItems = new ArrayList<>();
-        for (int index = lowerBound; index < upperBound; index++) {
-            try {
-                newItems.add(itemStacks.get(index));
-            } catch (IndexOutOfBoundsException ignored) {}
+        int lowerBound = (page - 1) * spaces;
+        int upperBound = Math.min(page * spaces, itemStacks.size());
+        if (lowerBound < 0 || lowerBound >= itemStacks.size()) {
+            return Collections.emptyList();
         }
-        return newItems;
+        return new ArrayList<>(itemStacks.subList(lowerBound, upperBound));
     }
 
     public static List<String> getLore(ChatColor chatColor, String lore) {
+        if (lore == null || lore.isEmpty()) {
+            return Collections.emptyList();
+        }
         List<String> realLore = new ArrayList<>();
         String[] words = lore.split(" ");
-        int lineCount = words.length % 4 == 0 ? words.length / 4 : words.length / 4 + 1;
+        int lineCount = (words.length + 3) / 4;
         String[] lines = new String[lineCount];
         Arrays.fill(lines, String.valueOf(chatColor));
 

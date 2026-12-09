@@ -1,5 +1,26 @@
 name: TextGenerator
-version: 1.0.5
+version: ${project.version}
 main: de.philw.textgenerator.TextGenerator
-api-version: 1.19
+api-version: '1.19'
+authors:
+  - DidlDimpfe
+softdepend:
+  - PlaceholderAPI
 description: Create beautiful texts in your Minecraft world and customize it however you want!
+
+commands:
+  textgenerator:
+    description: The command for the TextGenerator plugin
+    aliases:
+      - tg
+      - textgen
+      - tgen
+    permission: textgenerator.use
+
+permissions:
+  textgenerator.use:
+    description: Allows using all TextGenerator commands
+    default: op
+  textgenerator.update:
+    description: Receives update notifications on join when a new release is available on Modrinth
+    default: op

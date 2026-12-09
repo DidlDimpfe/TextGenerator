@@ -5,44 +5,101 @@ import org.bukkit.ChatColor;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
-import java.text.MessageFormat;
-import java.util.Objects;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.logging.Level;
 
-public class MessagesManager {
+public final class MessagesManager {
 
     private static YamlConfiguration messages;
 
+    private MessagesManager() {
+    }
+
     public static void setUpManager() {
-        if (!TextGenerator.getInstance().getDataFolder().exists()) {
-            TextGenerator.getInstance().getDataFolder().mkdir();
+        TextGenerator plugin = TextGenerator.getInstance();
+        if (!plugin.getDataFolder().exists()) {
+            plugin.getDataFolder().mkdirs();
         }
 
-        File file = new File(TextGenerator.getInstance().getDataFolder(), "messages.yml");
-
+        File file = new File(plugin.getDataFolder(), "messages.yml");
         if (!file.exists()) {
-            TextGenerator.getInstance().saveResource("messages.yml", true);
+            plugin.saveResource("messages.yml", false);
         }
+
         messages = YamlConfiguration.loadConfiguration(file);
+
+        // Merge missing keys from bundled defaults so servers upgrading from v1 get new messages
+        try (InputStream defaultStream = plugin.getResource("messages.yml")) {
+            if (defaultStream != null) {
+                YamlConfiguration defaults = YamlConfiguration.loadConfiguration(
+                        new InputStreamReader(defaultStream, StandardCharsets.UTF_8));
+                boolean changed = false;
+                for (String key : defaults.getKeys(true)) {
+                    if (!defaults.isConfigurationSection(key) && !messages.isSet(key)) {
+                        messages.set(key, defaults.get(key));
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    messages.save(file);
+                }
+            }
+        } catch (IOException e) {
+            plugin.getLogger().log(Level.WARNING, "Could not update messages.yml with defaults", e);
+        }
     }
 
     public static String getMessage(String path, Object... replace) {
-        return ChatColor.translateAlternateColorCodes('&', Objects.requireNonNull(getMessageWithoutColorCodes(path,
-                replace)));
+        String resolved = getMessageWithoutColorCodes(path, 0, replace);
+        if (resolved == null) {
+            return ChatColor.RED + "[TextGenerator] Missing message: " + path;
+        }
+        return ChatColor.translateAlternateColorCodes('&', resolved);
     }
 
-    private static String getMessageWithoutColorCodes(String path, Object... replace) {
-        if (!messages.isSet(path)) return null;
-        StringBuilder finalString = new StringBuilder();
-        String[] partsOfMessage =
-                MessageFormat.format(Objects.requireNonNull(messages.getString(path)), replace).split("♦");
-        for (String onePart : partsOfMessage) {
-            onePart.replace("♦", "");
-            if (onePart.isEmpty()) continue;
-            if (!messages.isSet(onePart)) continue;
-            finalString.append(getMessageWithoutColorCodes(onePart) == null ? onePart :
-                    getMessageWithoutColorCodes(onePart));
+    private static String getMessageWithoutColorCodes(String path, int depth, Object... replace) {
+        if (messages == null || !messages.isSet(path) || depth > 8) {
+            return null;
         }
-        finalString.append(partsOfMessage[partsOfMessage.length - 1]);
-        return finalString.toString();
+        String raw = messages.getString(path);
+        if (raw == null) {
+            return null;
+        }
+
+        String formatted = formatPlaceholders(raw, replace);
+        if (!formatted.contains("♦")) {
+            return formatted;
+        }
+
+        String[] parts = formatted.split("♦", -1);
+        StringBuilder result = new StringBuilder(formatted.length() + 16);
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i];
+            if (part.isEmpty()) {
+                continue;
+            }
+            if (i % 2 == 1 && messages.isSet(part)) {
+                String nested = getMessageWithoutColorCodes(part, depth + 1);
+                result.append(nested != null ? nested : part);
+            } else {
+                result.append(part);
+            }
+        }
+        return result.toString();
+    }
+
+    private static String formatPlaceholders(String template, Object... replace) {
+        if (replace == null || replace.length == 0) {
+            return template;
+        }
+        String result = template;
+        for (int i = 0; i < replace.length; i++) {
+            String replacement = replace[i] == null ? "" : String.valueOf(replace[i]);
+            result = result.replace("{" + i + "}", replacement);
+        }
+        return result;
     }
 }

@@ -2,61 +2,61 @@ package de.philw.textgenerator.ui;
 
 import de.philw.textgenerator.TextGenerator;
 import de.philw.textgenerator.font.CurrentEditedText;
-import de.philw.textgenerator.manager.ConfigManager;
 import de.philw.textgenerator.manager.MessagesManager;
-import org.bukkit.ChatColor;
+import de.philw.textgenerator.manager.PlayerSettingsManager;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 
 public class SettingsUIListener implements Listener {
 
+    private boolean isSettingsTitle(String title) {
+        return SettingsUI.SETTINGS_TITLE.equals(title) || SettingsUI.EDIT_MENU_TITLE.equals(title);
+    }
+
+    @EventHandler
+    public void onInventoryDrag(InventoryDragEvent e) {
+        if (isSettingsTitle(e.getView().getTitle())) {
+            e.setCancelled(true);
+        }
+    }
+
     @EventHandler
     public void onInventoryClick(InventoryClickEvent e) {
-        if (!ChatColor.translateAlternateColorCodes('&', e.getView().getTitle()).equals(ChatColor.GREEN +
-                "TextGenerator settings") && !ChatColor.translateAlternateColorCodes('&', e.getView().getTitle()).equals(ChatColor.GREEN +
-                "TextGenerator edit menu")) {
+        if (!isSettingsTitle(e.getView().getTitle())) {
             return;
         }
-        if (e.getCurrentItem() == null) return;
-        Player player = (Player) e.getWhoClicked();
         e.setCancelled(true);
+        if (!(e.getWhoClicked() instanceof Player player)) {
+            return;
+        }
+        if (e.getCurrentItem() == null) {
+            return;
+        }
         switch (e.getRawSlot()) {
-            case SettingsUI.FONT_SIZE_INDEX:
-                new FontSizeSearchUI(player);
-                break;
-            case SettingsUI.LINE_SPACING_INDEX:
-                new LineSpacingSearchUI(player);
-                break;
-            case SettingsUI.BLOCKS_INDEX:
-                new BlockSearchUI(player);
-                break;
-            case SettingsUI.DRAG_TO_MOVE_INDEX:
-                toggleDragToMove(player);
-                break;
-            case SettingsUI.PLACE_RANGE_INDEX:
-                placeRangeIndexClicked(player);
-                break;
-            case SettingsUI.FONT_STYLE_INDEX:
-                new FontStyleSearchUI(player);
-                break;
-            case SettingsUI.UNDERLINE_INDEX:
-                toggleUnderline(player);
-                break;
-            case SettingsUI.FONT_INDEX:
-                new FontSearchUI(player);
+            case SettingsUI.FONT_SIZE_INDEX -> new FontSizeSearchUI(player);
+            case SettingsUI.LINE_SPACING_INDEX -> new LineSpacingSearchUI(player);
+            case SettingsUI.BLOCKS_INDEX -> new BlockSearchUI(player);
+            case SettingsUI.DRAG_TO_MOVE_INDEX -> toggleDragToMove(player);
+            case SettingsUI.PLACE_RANGE_INDEX -> placeRangeIndexClicked(player);
+            case SettingsUI.FONT_STYLE_INDEX -> new FontStyleSearchUI(player);
+            case SettingsUI.UNDERLINE_INDEX -> toggleUnderline(player);
+            case SettingsUI.FONT_INDEX -> new FontSearchUI(player);
+            default -> {
+            }
         }
     }
 
     private void toggleDragToMove(Player player) {
-        if (!TextGenerator.getInstance().getTextGeneratorCommand().getCurrentEditedTexts().containsKey(player.getUniqueId())) {
-            boolean dragToMove = !ConfigManager.isDragToMove();
-            ConfigManager.setDragToMove(dragToMove);
+        CurrentEditedText currentEditedText =
+                TextGenerator.getInstance().getTextGeneratorCommand().getCurrentEditedTexts().get(player.getUniqueId());
+        if (currentEditedText == null) {
+            boolean dragToMove = !PlayerSettingsManager.isDragToMove(player.getUniqueId());
+            PlayerSettingsManager.setDragToMove(player.getUniqueId(), dragToMove);
             new SettingsUI(player);
         } else {
-            CurrentEditedText currentEditedText =
-                    TextGenerator.getInstance().getTextGeneratorCommand().getCurrentEditedTexts().get(player.getUniqueId());
             boolean dragToMove = !currentEditedText.getTextInstance().isDragToMove();
             currentEditedText.setDragToMoveTasks(dragToMove);
             player.sendMessage(MessagesManager.getMessage("changedValueOfCurrentText.success", "drag to move",
@@ -66,26 +66,26 @@ public class SettingsUIListener implements Listener {
     }
 
     private void placeRangeIndexClicked(Player player) {
-        if (!TextGenerator.getInstance().getTextGeneratorCommand().getCurrentEditedTexts().containsKey(player.getUniqueId())) {
+        CurrentEditedText currentEditedText =
+                TextGenerator.getInstance().getTextGeneratorCommand().getCurrentEditedTexts().get(player.getUniqueId());
+        if (currentEditedText == null) {
+            new PlacementRangeSearchUI(player);
+        } else if (currentEditedText.getTextInstance().isDragToMove()) {
             new PlacementRangeSearchUI(player);
         } else {
-            if (TextGenerator.getInstance().getTextGeneratorCommand().getCurrentEditedTexts().get(player.getUniqueId()).getTextInstance().isDragToMove()) {
-                new PlacementRangeSearchUI(player);
-            } else {
-                player.sendMessage(MessagesManager.getMessage("placementRangeIndexUIDenied"));
-                player.closeInventory();
-            }
+            player.sendMessage(MessagesManager.getMessage("placementRangeIndexUIDenied"));
+            player.closeInventory();
         }
     }
 
     private void toggleUnderline(Player player) {
-        if (!TextGenerator.getInstance().getTextGeneratorCommand().getCurrentEditedTexts().containsKey(player.getUniqueId())) {
-            boolean underline = !ConfigManager.isUnderline();
-            ConfigManager.setUnderline(underline);
+        CurrentEditedText currentEditedText =
+                TextGenerator.getInstance().getTextGeneratorCommand().getCurrentEditedTexts().get(player.getUniqueId());
+        if (currentEditedText == null) {
+            boolean underline = !PlayerSettingsManager.isUnderline(player.getUniqueId());
+            PlayerSettingsManager.setUnderline(player.getUniqueId(), underline);
             new SettingsUI(player);
         } else {
-            CurrentEditedText currentEditedText =
-                    TextGenerator.getInstance().getTextGeneratorCommand().getCurrentEditedTexts().get(player.getUniqueId());
             boolean underline = !currentEditedText.getTextInstance().isUnderline();
             currentEditedText.setUnderline(underline);
             player.sendMessage(MessagesManager.getMessage("changedValueOfCurrentText.success", "underline",
@@ -93,5 +93,4 @@ public class SettingsUIListener implements Listener {
             player.closeInventory();
         }
     }
-
 }

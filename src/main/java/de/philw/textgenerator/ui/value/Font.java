@@ -4,21 +4,24 @@ import de.philw.textgenerator.utils.SkullData;
 
 public enum Font {
 
-    ARIAL("Arial", SkullData.ARIAL),
-    COURIER_NEW("Courier New", SkullData.COURIER_NEW),
-    FORTE("Forte", SkullData.FORTE),
-    IMPACT("Impact", SkullData.IMPACT),
-    JOKERMAN("Jokerman", SkullData.JOKERMAN),
-    PAPYRUS("Papyrus", SkullData.PAPYRUS),
-    RAVIE("Ravie", SkullData.RAVIE),
-    TIMES_NEW_ROMAN("Times New Roman", SkullData.TIMES_NEW_ROMAN),
-    VIVALDI("Vivaldi", SkullData.VIVALDI);
+    ARIAL("Arial", SkullData.ARIAL, "Liberation Sans"),
+    COURIER_NEW("Courier New", SkullData.COURIER_NEW, "Liberation Mono"),
+    FORTE("Forte", SkullData.FORTE, "Lobster"),
+    IMPACT("Impact", SkullData.IMPACT, "Anton"),
+    JOKERMAN("Jokerman", SkullData.JOKERMAN, "Bangers"),
+    PAPYRUS("Papyrus", SkullData.PAPYRUS, "Cinzel"),
+    RAVIE("Ravie", SkullData.RAVIE, "Bungee"),
+    TIMES_NEW_ROMAN("Times New Roman", SkullData.TIMES_NEW_ROMAN, "Liberation Serif"),
+    VIVALDI("Vivaldi", SkullData.VIVALDI, "Pacifico");
 
-    private final String skullData;
     private final String fontName;
-    Font(String fontName, String skullData) {
-        this.skullData = skullData;
+    private final String skullData;
+    private final String bundledFallbackFamily;
+
+    Font(String fontName, String skullData, String bundledFallbackFamily) {
         this.fontName = fontName;
+        this.skullData = skullData;
+        this.bundledFallbackFamily = bundledFallbackFamily;
     }
 
     public String getSkullData() {
@@ -27,5 +30,9 @@ public enum Font {
 
     public String getFontName() {
         return fontName;
+    }
+
+    public String getBundledFallbackFamily() {
+        return bundledFallbackFamily;
     }
 }

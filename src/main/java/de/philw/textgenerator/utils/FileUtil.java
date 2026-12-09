@@ -1,19 +1,24 @@
 package de.philw.textgenerator.utils;
 
-public class FileUtil {
+import java.awt.Font;
+
+public final class FileUtil {
+
+    private FileUtil() {
+    }
 
     public static String fromFontStyleIntToString(int fontStyle) {
-        if (fontStyle == 1) return "Bold";
-        else if (fontStyle == 2) return "Italic";
-        else if (fontStyle == 3) return "BoldItalic";
-        else return "Plain";
+        if (fontStyle == Font.BOLD) return "Bold";
+        if (fontStyle == Font.ITALIC) return "Italic";
+        if (fontStyle == (Font.BOLD | Font.ITALIC)) return "BoldItalic";
+        return "Plain";
     }
 
     public static int fromFontStyleStringToInt(String fontStyle) {
-        if (fontStyle.equalsIgnoreCase("Bold")) return 1;
-        else if (fontStyle.equalsIgnoreCase("Italic")) return 2;
-        else if (fontStyle.equalsIgnoreCase("BoldItalic")) return 3;
-        else return 4; // Plain
+        if (fontStyle == null) return Font.PLAIN;
+        if (fontStyle.equalsIgnoreCase("Bold")) return Font.BOLD;
+        if (fontStyle.equalsIgnoreCase("Italic")) return Font.ITALIC;
+        if (fontStyle.equalsIgnoreCase("BoldItalic")) return Font.BOLD | Font.ITALIC;
+        return Font.PLAIN;
     }
-
 }

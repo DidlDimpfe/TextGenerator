@@ -8,7 +8,7 @@ import org.bukkit.OfflinePlayer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Objects;
+import java.util.List;
 
 public class GeneratedTextsHolder extends PlaceholderExpansion {
 
@@ -19,7 +19,8 @@ public class GeneratedTextsHolder extends PlaceholderExpansion {
 
     @Override
     public @NotNull String getAuthor() {
-        return TextGenerator.getInstance().getDescription().getAuthors().get(0);
+        List<String> authors = TextGenerator.getInstance().getDescription().getAuthors();
+        return authors.isEmpty() ? "DidlDimpfe" : authors.get(0);
     }
 
     @Override
@@ -28,15 +29,17 @@ public class GeneratedTextsHolder extends PlaceholderExpansion {
     }
 
     @Override
+    public boolean persist() {
+        return true;
+    }
+
+    @Override
     public @Nullable String onRequest(OfflinePlayer player, @NotNull String params) {
-        StringBuilder outPut = new StringBuilder(ChatColor.GREEN + "Generated texts: " + ChatColor.GRAY);
-        for (String uuid: Objects.requireNonNull(GeneratedTextsManager.getGeneratedTexts().getConfigurationSection("")).getKeys(false)) {
-            String text = GeneratedTextsManager.getGeneratedTexts().getString(uuid + ".text");
-            outPut.append(text).append("; ");
+        List<String> texts = GeneratedTextsManager.getAllTextStrings();
+        String prefix = ChatColor.GREEN + "Generated texts: " + ChatColor.GRAY;
+        if (texts.isEmpty()) {
+            return prefix + "You haven't generated any texts yet";
         }
-        if (outPut.toString().equals(ChatColor.GREEN + "Generated texts: " + ChatColor.GRAY)) {
-            outPut.append("You haven't generated any text's yet");
-        }
-        return outPut.substring(0, outPut.length()-2);
+        return prefix + String.join("; ", texts);
     }
 }

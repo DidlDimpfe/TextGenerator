@@ -2,37 +2,40 @@ package de.philw.textgenerator.manager;
 
 import de.philw.textgenerator.TextGenerator;
 import de.philw.textgenerator.ui.value.Block;
+import de.philw.textgenerator.utils.FastBlockUpdate;
 import de.philw.textgenerator.utils.FileUtil;
 import de.philw.textgenerator.utils.Validator;
 import org.bukkit.configuration.file.FileConfiguration;
 
+import java.awt.Font;
 import java.io.File;
 import java.io.IOException;
-import java.util.Objects;
+import java.util.logging.Level;
 
-public class ConfigManager {
+public final class ConfigManager {
 
     private static FileConfiguration config;
 
-
-    /**
-     * This method creates a config and saves the default values from it.
-     */
+    private ConfigManager() {
+    }
 
     public static void setUpConfig() {
-        ConfigManager.config = TextGenerator.getInstance().getConfig();
-        TextGenerator.getInstance().saveDefaultConfig();
+        TextGenerator plugin = TextGenerator.getInstance();
+        plugin.saveDefaultConfig();
+        plugin.reloadConfig();
+        config = plugin.getConfig();
         updateConfig();
     }
 
     public static Block getBlock() {
-        String block = config.getString("textSettings.block");
-        if (!Validator.isValidBlock(Objects.requireNonNull(block))) {
-            printNotValidMessage(block, Objects.requireNonNull(config.getDefaults()).getString("textSettings.block"),
-                    "block");
-            return Block.valueOf(config.getDefaults().getString("textSettings.block"));
+        String raw = config.getString("textSettings.block");
+        Block block = Block.fromName(raw);
+        if (block == null) {
+            Block fallback = Block.getDefaultBlock();
+            logInvalidValue(raw, fallback.name(), "block");
+            return fallback;
         }
-        return Block.valueOf(block.toUpperCase());
+        return block;
     }
 
     public static void setBlock(Block block) {
@@ -43,11 +46,11 @@ public class ConfigManager {
     public static String getFontName() {
         String fontName = config.getString("textSettings.fontName");
         if (!Validator.isValidFont(fontName)) {
-            printNotValidMessage(fontName, Objects.requireNonNull(config.getDefaults()).getString("textSettings" +
-                    ".fontName"), "font name");
-            return config.getDefaults().getString("textSettings.fontName");
+            String fallback = FontManager.getDefaultFontName();
+            logInvalidValue(fontName, fallback, "font name");
+            return fallback;
         }
-        return fontName;
+        return FontManager.resolveDisplayFontName(fontName);
     }
 
     public static void setFontName(String fontName) {
@@ -58,11 +61,11 @@ public class ConfigManager {
     public static int getFontSize() {
         String size = config.getString("textSettings.fontSize");
         if (!Validator.isValidFontSize(size)) {
-            printNotValidMessage(size, String.valueOf(Objects.requireNonNull(config.getDefaults()).getInt(
-                    "textSettings.fontSize")), "font size");
-            return config.getDefaults().getInt("textSettings.fontSize");
+            int fallback = config.getDefaults() != null ? config.getDefaults().getInt("textSettings.fontSize", 15) : 15;
+            logInvalidValue(size, String.valueOf(fallback), "font size");
+            return fallback;
         }
-        return Integer.parseInt(Objects.requireNonNull(size));
+        return Integer.parseInt(size);
     }
 
     public static void setFontSize(int size) {
@@ -72,10 +75,12 @@ public class ConfigManager {
 
     public static int getFontStyle() {
         String fontStyle = config.getString("textSettings.fontStyle");
-        if (!Validator.isValidFontStyle(Objects.requireNonNull(fontStyle))) {
-            printNotValidMessage(fontStyle, Objects.requireNonNull(config.getDefaults()).getString("textSettings" +
-                    ".fontStyle"), "font style");
-            return 1;
+        if (!Validator.isValidFontStyle(fontStyle)) {
+            String fallback = config.getDefaults() != null
+                    ? config.getDefaults().getString("textSettings.fontStyle", "BOLD")
+                    : "BOLD";
+            logInvalidValue(fontStyle, fallback, "font style");
+            return Font.BOLD;
         }
         return FileUtil.fromFontStyleStringToInt(fontStyle);
     }
@@ -87,12 +92,12 @@ public class ConfigManager {
 
     public static boolean isUnderline() {
         String bool = config.getString("textSettings.underline");
-        if (Validator.isNoValidBoolean(Objects.requireNonNull(bool))) {
-            printNotValidMessage(bool, String.valueOf(Objects.requireNonNull(config.getDefaults()).getBoolean(
-                    "textSettings.underline")), "underline");
-            return config.getDefaults().getBoolean("textSettings.underline");
+        if (Validator.isNoValidBoolean(bool)) {
+            boolean fallback = config.getDefaults() != null && config.getDefaults().getBoolean("textSettings.underline", false);
+            logInvalidValue(bool, String.valueOf(fallback), "underline");
+            return fallback;
         }
-        return Boolean.parseBoolean(bool.toLowerCase());
+        return Boolean.parseBoolean(bool.trim());
     }
 
     public static void setUnderline(boolean underline) {
@@ -103,12 +108,11 @@ public class ConfigManager {
     public static int getLineSpacing() {
         String spaceBetweenEachLine = config.getString("textSettings.lineSpacing");
         if (!Validator.isValidLineSpacing(spaceBetweenEachLine)) {
-            printNotValidMessage(spaceBetweenEachLine,
-                    String.valueOf(Objects.requireNonNull(config.getDefaults()).getInt("textSettings.lineSpacing")),
-                    "lineSpacing");
-            return config.getDefaults().getInt("textSettings.lineSpacing");
+            int fallback = config.getDefaults() != null ? config.getDefaults().getInt("textSettings.lineSpacing", 2) : 2;
+            logInvalidValue(spaceBetweenEachLine, String.valueOf(fallback), "lineSpacing");
+            return fallback;
         }
-        return Integer.parseInt(Objects.requireNonNull(spaceBetweenEachLine));
+        return Integer.parseInt(spaceBetweenEachLine);
     }
 
     public static void setLineSpacing(int lineSpacing) {
@@ -119,11 +123,11 @@ public class ConfigManager {
     public static int getPlacementRange() {
         String placementRange = config.getString("placementRange");
         if (!Validator.isValidPlacementRange(placementRange)) {
-            printNotValidMessage(placementRange, String.valueOf(Objects.requireNonNull(config.getDefaults()).getInt(
-                    "placementRange")), "place range");
-            return config.getDefaults().getInt("placementRange");
+            int fallback = config.getDefaults() != null ? config.getDefaults().getInt("placementRange", 30) : 30;
+            logInvalidValue(placementRange, String.valueOf(fallback), "placement range");
+            return fallback;
         }
-        return Integer.parseInt(Objects.requireNonNull(placementRange));
+        return Integer.parseInt(placementRange);
     }
 
     public static void setPlacementRange(int placementRange) {
@@ -133,12 +137,12 @@ public class ConfigManager {
 
     public static boolean isDragToMove() {
         String dragToMove = config.getString("dragToMove");
-        if (Validator.isNoValidBoolean(Objects.requireNonNull(dragToMove))) {
-            printNotValidMessage(dragToMove, String.valueOf(Objects.requireNonNull(config.getDefaults()).getInt(
-                    "dragToMove")), "drag to move");
-            return Objects.requireNonNull(config.getDefaults()).getBoolean("dragToMove");
+        if (Validator.isNoValidBoolean(dragToMove)) {
+            boolean fallback = config.getDefaults() != null ? config.getDefaults().getBoolean("dragToMove", true) : true;
+            logInvalidValue(dragToMove, String.valueOf(fallback), "drag to move");
+            return fallback;
         }
-        return Boolean.parseBoolean(dragToMove.toLowerCase());
+        return Boolean.parseBoolean(dragToMove.trim());
     }
 
     public static void setDragToMove(boolean dragToMove) {
@@ -146,56 +150,72 @@ public class ConfigManager {
         saveConfig();
     }
 
-    public static void printNotValidMessage(String notValidValue, String defaultValue, String dataType) {
-        System.err.println(TextGenerator.getMessageBeginning() + "The in your config assigned " + dataType + " '" + notValidValue + "' " +
-                "is not a valid " + dataType + "! The default " + dataType + " '" + defaultValue + "' will be taken.");
+    public static int getMaxBlocksPerTick() {
+        int val = config.getInt("performance.maxBlocksPerTick", FastBlockUpdate.DEFAULT_MAX_BLOCKS_PER_TICK);
+        return Math.max(100, Math.min(val, 50000));
+    }
+
+    public static long getMaxTickTimeNanos() {
+        int ms = config.getInt("performance.maxTickTimeMs", 6);
+        int clamped = Math.max(1, Math.min(ms, 25));
+        return clamped * 1_000_000L;
+    }
+
+    public static boolean isHologramPreviewEnabled() {
+        return config.getBoolean("preview.hologramEnabled", true);
+    }
+
+    public static int getMaxHologramEntities() {
+        int val = config.getInt("preview.maxHologramEntities", 800);
+        return Math.max(50, Math.min(val, 4000));
+    }
+
+    public static boolean isUpdateCheckerEnabled() {
+        return config.getBoolean("updateChecker.enabled", true);
+    }
+
+    private static void logInvalidValue(String invalidValue, String defaultValue, String dataType) {
+        TextGenerator.getInstance().getLogger().warning(
+                "Invalid " + dataType + " '" + invalidValue + "' in config.yml. Falling back to '" + defaultValue + "'."
+        );
     }
 
     public static void saveConfig() {
         try {
             config.save(new File(TextGenerator.getInstance().getDataFolder(), "config.yml"));
         } catch (IOException e) {
-            e.printStackTrace();
+            TextGenerator.getInstance().getLogger().log(Level.SEVERE, "Could not save config.yml", e);
         }
     }
-
-    /**
-     * This method adds a field, if the field is not in the config, to the config with the default value
-     */
 
     private static void updateConfig() {
-        if (!config.isSet("textSettings.block")) {
-            config.set("textSettings.block", Objects.requireNonNull(config.getDefaults()).get("textSettings.block"));
+        if (config.getDefaults() == null) {
+            return;
         }
-        if (!config.isSet("textSettings.fontName")) {
-            config.set("textSettings.fontName", Objects.requireNonNull(config.getDefaults()).get("textSettings" +
-                    ".fontName"));
+        boolean changed = false;
+        String[] keys = {
+                "textSettings.block",
+                "textSettings.fontName",
+                "textSettings.fontSize",
+                "textSettings.fontStyle",
+                "textSettings.underline",
+                "textSettings.lineSpacing",
+                "placementRange",
+                "dragToMove",
+                "preview.hologramEnabled",
+                "preview.maxHologramEntities",
+                "updateChecker.enabled",
+                "performance.maxBlocksPerTick",
+                "performance.maxTickTimeMs"
+        };
+        for (String key : keys) {
+            if (!config.isSet(key)) {
+                config.set(key, config.getDefaults().get(key));
+                changed = true;
+            }
         }
-        if (!config.isSet("textSettings.fontSize")) {
-            config.set("textSettings.fontSize", Objects.requireNonNull(config.getDefaults()).get("textSettings" +
-                    ".fontSize"));
+        if (changed) {
+            saveConfig();
         }
-        if (!config.isSet("textSettings.fontStyle")) {
-            config.set("textSettings.fontStyle", Objects.requireNonNull(config.getDefaults()).get("textSettings" +
-                    ".fontStyle"));
-        }
-        if (!config.isSet("textSettings.underline")) {
-            config.set("textSettings.underline", Objects.requireNonNull(config.getDefaults()).get("textSettings" +
-                    ".underline"));
-        }
-        if (!config.isSet("textSettings.lineSpacing")) {
-            config.set("textSettings.lineSpacing", Objects.requireNonNull(config.getDefaults()).get(
-                    "textSettings.lineSpacing"));
-        }
-        if (!config.isSet("placementRange")) {
-            config.set("placementRange", Objects.requireNonNull(config.getDefaults()).get(
-                    "placementRange"));
-        }
-        if (!config.isSet("dragToMove")) {
-            config.set("dragToMove", Objects.requireNonNull(config.getDefaults()).get(
-                    "dragToMove"));
-        }
-        saveConfig();
     }
-
 }
