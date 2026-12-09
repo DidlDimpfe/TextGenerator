@@ -3,9 +3,11 @@
 [![IMAGE ALT TEXT HERE](https://img.youtube.com/vi/QFX4GHEk6OQ/0.jpg)](https://www.youtube.com/watch?v=QFX4GHEk6OQ)
 <h2>Features</h2>
 <ul>
+<li>Smooth hologram preview before placing blocks</li>
 <li>Drag to move the text</li>
 <li>You can edit the text whenever you want</li>
 <li>GUI to edit everything of the text</li>
+<li>Bundled cross-platform fonts plus custom .ttf/.otf support in plugins/TextGenerator/fonts/</li>
 <li>A for Minecraft specific font size with slabs and stairs to generate small texts</li>
 <li>\n for a new line</li>
 <li>The text cannot override other blocks</li>
@@ -17,6 +19,7 @@
 <img src="https://cdn.modrinth.com/data/KR9zve3W/images/6bced5cc1aa3f86538870677cef70b0bd2a22d5d.png"  alt="" width="400" height="250"/>
 <img src="https://cdn.modrinth.com/data/KR9zve3W/images/08a702a06177475e0f4b384a832069042d602421.png"  alt="" width="400" height="250"/>
 <h2>Commands</h2>
+<p>All commands have the "textgenerator.use" permission. Update notifications on join use "textgenerator.update" (default: op).</p>
 <h3>When not editing a text:</h3>
 <p>/tg generate [Your text] - Generates a text with your text settings in front of the player</p>
 <p>/tg edit this - When looking at a previous generated text the player goes into the editing mode to edit it</p>
@@ -35,10 +38,18 @@
 <h2>PlaceHolderAPI</h2>
 <p>%textgeneratorGeneratedTexts% - Returns a list of all texts ever generated</p>
 
-<h2>The configuration file </h2>
+<h2>The configuration file</h2>
 <pre>
 placementRange: 30
-dragToMove: false
+dragToMove: true
+preview:
+  hologramEnabled: true
+  maxHologramEntities: 800
+updateChecker:
+  enabled: true
+performance:
+  maxBlocksPerTick: 4000
+  maxTickTimeMs: 6
 textSettings:
   block: quartz_block
   fontName: Arial
