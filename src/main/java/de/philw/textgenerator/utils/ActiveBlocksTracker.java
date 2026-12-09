@@ -81,6 +81,13 @@ public final class ActiveBlocksTracker {
         return ownerUuid.equals(map.get(packedPos));
     }
 
+    public static Map<Long, UUID> getWorldMap(World world) {
+        if (world == null) {
+            return null;
+        }
+        return WORLD_BLOCKS.get(world.getUID());
+    }
+
     public static void clearAll() {
         WORLD_BLOCKS.clear();
     }

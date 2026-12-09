@@ -14,36 +14,35 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
-public class FontStyleSearchUI extends SearchUI {
+public class FontStyleSearchUI extends SearchUI<FontStyle> {
 
     public FontStyleSearchUI(Player player) {
         super(ChatColor.GREEN + "Select a font style", "Search a font style...", player);
     }
 
     @Override
-    public ArrayList<ItemStack> getSearchedItems(String searched) {
-        String query = searched.toLowerCase(Locale.ROOT);
-        ArrayList<ItemStack> results = new ArrayList<>();
-        for (FontStyle fontStyle : FontStyle.values()) {
-            if (fontStyle.getDisplay().toLowerCase(Locale.ROOT).contains(query)) {
-                results.add(getFontStyleItemStack(fontStyle));
+    protected List<FontStyle> getFilteredEntries(String query) {
+        FontStyle[] all = FontStyle.values();
+        if (query.isEmpty()) {
+            return Arrays.asList(all);
+        }
+        String lower = query.toLowerCase(Locale.ROOT);
+        List<FontStyle> results = new ArrayList<>();
+        for (FontStyle fontStyle : all) {
+            if (fontStyle.getDisplay().toLowerCase(Locale.ROOT).contains(lower)) {
+                results.add(fontStyle);
             }
         }
         return results;
     }
 
     @Override
-    public void updateAllItems() {
-        allItems.clear();
-        for (FontStyle fontStyle : FontStyle.values()) {
-            allItems.add(getFontStyleItemStack(fontStyle));
-        }
-    }
-
-    private ItemStack getFontStyleItemStack(FontStyle fontStyle) {
+    protected ItemStack buildItemStack(FontStyle fontStyle) {
         String fontStyleDisplay = fontStyle.getDisplay();
         ItemStack itemStack = UIUtil.getSkullByString(fontStyle.getSkullData());
         ItemMeta itemMeta = Objects.requireNonNull(itemStack.getItemMeta());

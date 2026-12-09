@@ -13,37 +13,36 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
-public class BlockSearchUI extends SearchUI {
+public class BlockSearchUI extends SearchUI<Block> {
 
     public BlockSearchUI(Player player) {
         super(ChatColor.GREEN + "Select a block", "Search a block...", player);
     }
 
     @Override
-    public ArrayList<ItemStack> getSearchedItems(String searched) {
-        String queryUpper = searched.toUpperCase(Locale.ROOT);
-        String queryLower = searched.toLowerCase(Locale.ROOT);
-        ArrayList<ItemStack> results = new ArrayList<>();
-        for (Block block : Block.values()) {
+    protected List<Block> getFilteredEntries(String query) {
+        Block[] all = Block.values();
+        if (query.isEmpty()) {
+            return Arrays.asList(all);
+        }
+        String queryUpper = query.toUpperCase(Locale.ROOT);
+        String queryLower = query.toLowerCase(Locale.ROOT);
+        List<Block> results = new ArrayList<>();
+        for (Block block : all) {
             if (block.name().contains(queryUpper) || block.getDisplay().toLowerCase(Locale.ROOT).contains(queryLower)) {
-                results.add(getBlockItemStack(block));
+                results.add(block);
             }
         }
         return results;
     }
 
     @Override
-    public void updateAllItems() {
-        allItems.clear();
-        for (Block block : Block.values()) {
-            allItems.add(getBlockItemStack(block));
-        }
-    }
-
-    private ItemStack getBlockItemStack(Block block) {
+    protected ItemStack buildItemStack(Block block) {
         ItemStack itemStack = new ItemStack(block.getMaterial());
         ItemMeta itemMeta = Objects.requireNonNull(itemStack.getItemMeta());
         String display = block.getDisplay();

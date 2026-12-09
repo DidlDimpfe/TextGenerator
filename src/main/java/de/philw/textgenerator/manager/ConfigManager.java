@@ -50,7 +50,7 @@ public final class ConfigManager {
             logInvalidValue(fontName, fallback, "font name");
             return fallback;
         }
-        return FontManager.resolveRenderableFontName(fontName);
+        return FontManager.resolveDisplayFontName(fontName);
     }
 
     public static void setFontName(String fontName) {
@@ -138,7 +138,7 @@ public final class ConfigManager {
     public static boolean isDragToMove() {
         String dragToMove = config.getString("dragToMove");
         if (Validator.isNoValidBoolean(dragToMove)) {
-            boolean fallback = config.getDefaults() != null && config.getDefaults().getBoolean("dragToMove", false);
+            boolean fallback = config.getDefaults() != null ? config.getDefaults().getBoolean("dragToMove", true) : true;
             logInvalidValue(dragToMove, String.valueOf(fallback), "drag to move");
             return fallback;
         }
@@ -159,6 +159,19 @@ public final class ConfigManager {
         int ms = config.getInt("performance.maxTickTimeMs", 6);
         int clamped = Math.max(1, Math.min(ms, 25));
         return clamped * 1_000_000L;
+    }
+
+    public static boolean isHologramPreviewEnabled() {
+        return config.getBoolean("preview.hologramEnabled", true);
+    }
+
+    public static int getMaxHologramEntities() {
+        int val = config.getInt("preview.maxHologramEntities", 800);
+        return Math.max(50, Math.min(val, 4000));
+    }
+
+    public static boolean isUpdateCheckerEnabled() {
+        return config.getBoolean("updateChecker.enabled", true);
     }
 
     private static void logInvalidValue(String invalidValue, String defaultValue, String dataType) {
@@ -189,6 +202,9 @@ public final class ConfigManager {
                 "textSettings.lineSpacing",
                 "placementRange",
                 "dragToMove",
+                "preview.hologramEnabled",
+                "preview.maxHologramEntities",
+                "updateChecker.enabled",
                 "performance.maxBlocksPerTick",
                 "performance.maxTickTimeMs"
         };

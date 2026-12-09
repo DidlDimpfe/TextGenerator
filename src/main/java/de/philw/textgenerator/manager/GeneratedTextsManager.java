@@ -192,7 +192,7 @@ public final class GeneratedTextsManager {
                 .withBottomRightLocation(bottomRight)
                 .withDirection(Direction.valueOf(directionRaw))
                 .withBlock(block)
-                .withFontName(FontManager.resolveRenderableFontName(generatedTexts.getString(uuid + ".fontName")))
+                .withFontName(FontManager.resolveDisplayFontName(generatedTexts.getString(uuid + ".fontName")))
                 .withFontSize(generatedTexts.getInt(uuid + ".fontSize", 15))
                 .withFontStyle(FileUtil.fromFontStyleStringToInt(fontStyleRaw))
                 .withUnderline(generatedTexts.getBoolean(uuid + ".underline"))

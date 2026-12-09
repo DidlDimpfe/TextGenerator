@@ -12,7 +12,6 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
-import java.util.List;
 import java.util.Objects;
 
 public class SettingsUI {
@@ -97,25 +96,17 @@ public class SettingsUI {
         ItemStack itemStack = UIUtil.getSkullByString(SkullData.DRAG_TO_MOVE);
         ItemMeta itemMeta = Objects.requireNonNull(itemStack.getItemMeta());
         itemMeta.setDisplayName(ChatColor.GREEN + "Drag to move");
-        List<String> carefulLore = UIUtil.getLore(ChatColor.RED,
-                "Careful: Enabling this feature with a text containing many blocks can cause lag!");
-        carefulLore.add("");
         if (isEditMode()) {
             boolean active = TextGenerator.getInstance().getTextGeneratorCommand()
                     .getCurrentEditedTexts().get(player.getUniqueId()).getTextInstance().isDragToMove();
-            if (active) {
-                itemMeta.setLore(UIUtil.getLore(ChatColor.YELLOW, "Click to stop your current edited text following your view"));
-            } else {
-                carefulLore.addAll(UIUtil.getLore(ChatColor.YELLOW, "Click to make your current edited text follow your view"));
-                itemMeta.setLore(carefulLore);
-            }
+            itemMeta.setLore(UIUtil.getLore(ChatColor.YELLOW, active
+                    ? "Click to stop your current edited text following your view"
+                    : "Click to make your current edited text follow your view"));
         } else {
-            if (PlayerSettingsManager.isDragToMove(player.getUniqueId())) {
-                itemMeta.setLore(UIUtil.getLore(ChatColor.YELLOW, "Click to stop default texts following your view"));
-            } else {
-                carefulLore.addAll(UIUtil.getLore(ChatColor.YELLOW, "Click to make default texts follow your view"));
-                itemMeta.setLore(carefulLore);
-            }
+            boolean active = PlayerSettingsManager.isDragToMove(player.getUniqueId());
+            itemMeta.setLore(UIUtil.getLore(ChatColor.YELLOW, active
+                    ? "Click to stop default texts following your view"
+                    : "Click to make default texts follow your view"));
         }
         itemStack.setItemMeta(itemMeta);
         return itemStack;

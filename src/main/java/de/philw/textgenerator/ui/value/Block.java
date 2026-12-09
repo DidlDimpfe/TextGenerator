@@ -261,6 +261,23 @@ public final class Block {
         return slabAndStairsID != null && slabAndStairsID.size() >= 2;
     }
 
+    /**
+     * Returns true for translucent/cutout blocks (glass, stained glass, ice, slime, honey, leaves, copper grate)
+     * that suffer from vanilla BlockDisplay/TextDisplay depth-buffer occlusion.
+     */
+    public static boolean isTranslucentBlockData(String blockDataString) {
+        if (blockDataString == null) {
+            return false;
+        }
+        return blockDataString.contains("glass")
+                || blockDataString.endsWith(":ice")
+                || blockDataString.contains("slime_block")
+                || blockDataString.contains("honey_block")
+                || blockDataString.contains("leaves")
+                || blockDataString.contains("copper_grate")
+                || blockDataString.contains("mangrove_roots");
+    }
+
     public String getNormalBlock() {
         return normalBlockString;
     }

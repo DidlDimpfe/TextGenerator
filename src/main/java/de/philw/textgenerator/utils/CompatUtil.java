@@ -9,6 +9,8 @@ import org.bukkit.Particle;
 import org.bukkit.Registry;
 import org.bukkit.World;
 import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.Display;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
@@ -25,6 +27,7 @@ import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * Cross-version compatibility helpers covering Minecraft 1.19.4 through 1.21.x and 26.1+.
@@ -34,6 +37,8 @@ public final class CompatUtil {
     private static final Particle DUST_PARTICLE = resolveDustParticle();
     private static final Enchantment GLINT_ENCHANTMENT = resolveGlintEnchantment();
     private static final Method SET_GLINT_OVERRIDE_METHOD = resolveGlintOverrideMethod();
+    private static final Method SET_TELEPORT_DURATION_METHOD = resolveTeleportDurationMethod();
+    private static final Method SPAWN_JAVA_CONSUMER_METHOD = resolveSpawnJavaConsumerMethod();
     private static final Map<String, ItemStack> SKULL_CACHE = new ConcurrentHashMap<>();
 
     private CompatUtil() {
@@ -73,12 +78,52 @@ public final class CompatUtil {
         }
     }
 
+    private static Method resolveTeleportDurationMethod() {
+        // Available on 1.20.2+; enables smooth client-side interpolation during drag-to-move teleports
+        try {
+            return Display.class.getMethod("setTeleportDuration", int.class);
+        } catch (NoSuchMethodException ignored) {
+            return null;
+        }
+    }
+
+    public static void setTeleportDuration(Display display, int ticks) {
+        if (display == null || SET_TELEPORT_DURATION_METHOD == null) {
+            return;
+        }
+        try {
+            SET_TELEPORT_DURATION_METHOD.invoke(display, ticks);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static Method resolveSpawnJavaConsumerMethod() {
+        // Available on 1.20.2+ (replaces deprecated org.bukkit.util.Consumer)
+        try {
+            return World.class.getMethod("spawn", Location.class, Class.class, Consumer.class);
+        } catch (NoSuchMethodException ignored) {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public static <T extends Entity> T spawnConfigured(World world, Location location, Class<T> type, Consumer<T> initializer) {
+        if (SPAWN_JAVA_CONSUMER_METHOD != null) {
+            try {
+                return (T) SPAWN_JAVA_CONSUMER_METHOD.invoke(world, location, type, initializer);
+            } catch (Exception ignored) {
+                // Fall back to 1.19.4 legacy Consumer overload below
+            }
+        }
+        return world.spawn(location, type, initializer::accept);
+    }
+
     public static void spawnLimeDustParticle(Player player, Location location) {
         if (DUST_PARTICLE == null || location == null) {
             return;
         }
         player.spawnParticle(DUST_PARTICLE, location, 1, 0, 0, 0, 0,
-                new Particle.DustOptions(Color.LIME, 1.0F));
+                new Particle.DustOptions(Color.fromRGB(55, 155, 80), 0.85F));
     }
 
     public static void applySelectionGlint(ItemMeta meta) {

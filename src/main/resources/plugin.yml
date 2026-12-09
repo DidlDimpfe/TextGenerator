@@ -21,3 +21,6 @@ permissions:
   textgenerator.use:
     description: Allows using all TextGenerator commands
     default: op
+  textgenerator.update:
+    description: Receives update notifications on join when a new release is available on Modrinth
+    default: op

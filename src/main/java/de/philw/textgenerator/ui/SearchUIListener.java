@@ -34,10 +34,10 @@ import java.util.logging.Level;
 
 public class SearchUIListener implements Listener {
 
-    private final Map<UUID, SearchUI> searchUISToListenTo = new HashMap<>();
+    private final Map<UUID, SearchUI<?>> searchUISToListenTo = new HashMap<>();
     private final Set<UUID> keepOpenOnClose = new HashSet<>();
     // Fallback map when AnvilGUI is unavailable on a brand-new Minecraft release
-    private final Map<UUID, SearchUI> pendingChatSearch = new ConcurrentHashMap<>();
+    private final Map<UUID, SearchUI<?>> pendingChatSearch = new ConcurrentHashMap<>();
 
     public void cleanupPlayer(UUID uuid) {
         searchUISToListenTo.remove(uuid);
@@ -50,7 +50,7 @@ public class SearchUIListener implements Listener {
         if (!(e.getWhoClicked() instanceof Player player)) {
             return;
         }
-        SearchUI active = searchUISToListenTo.get(player.getUniqueId());
+        SearchUI<?> active = searchUISToListenTo.get(player.getUniqueId());
         if (active != null && e.getView().getTitle().equals(active.inventoryDisplay)) {
             e.setCancelled(true);
         }
@@ -61,7 +61,7 @@ public class SearchUIListener implements Listener {
         if (!(e.getWhoClicked() instanceof Player player)) {
             return;
         }
-        SearchUI clickedSearchUI = searchUISToListenTo.get(player.getUniqueId());
+        SearchUI<?> clickedSearchUI = searchUISToListenTo.get(player.getUniqueId());
         if (clickedSearchUI == null) return;
         if (!e.getView().getTitle().equals(clickedSearchUI.inventoryDisplay)) return;
         e.setCancelled(true);
@@ -83,7 +83,7 @@ public class SearchUIListener implements Listener {
                 if (e.getClick().isLeftClick()) {
                     clickedSearchUI.openPage(clickedSearchUI.currentPage + 1);
                 } else if (e.getClick().isRightClick()) {
-                    clickedSearchUI.openPage(UIUtil.getMaxPage(clickedSearchUI.searchedItems, SearchUI.SPACES));
+                    clickedSearchUI.openPage(clickedSearchUI.getMaxPage());
                 }
             }
             case SearchUI.SEARCH_INDEX -> {
@@ -120,7 +120,7 @@ public class SearchUIListener implements Listener {
         }
     }
 
-    private void openSearchPrompt(Player player, SearchUI clickedSearchUI) {
+    private void openSearchPrompt(Player player, SearchUI<?> clickedSearchUI) {
         UUID uuid = player.getUniqueId();
         keepOpenOnClose.add(uuid);
         AtomicBoolean completed = new AtomicBoolean(false);
@@ -157,7 +157,7 @@ public class SearchUIListener implements Listener {
     @EventHandler
     public void onChatSearch(AsyncPlayerChatEvent e) {
         UUID uuid = e.getPlayer().getUniqueId();
-        SearchUI targetUI = pendingChatSearch.remove(uuid);
+        SearchUI<?> targetUI = pendingChatSearch.remove(uuid);
         if (targetUI == null) {
             return;
         }
@@ -195,16 +195,16 @@ public class SearchUIListener implements Listener {
         }
     }
 
-    public void addSearchUI(UUID uuid, SearchUI searchUI) {
+    public void addSearchUI(UUID uuid, SearchUI<?> searchUI) {
         searchUISToListenTo.put(uuid, searchUI);
     }
 
-    public Map<UUID, SearchUI> getSearchUISToListenTo() {
+    public Map<UUID, SearchUI<?>> getSearchUISToListenTo() {
         return searchUISToListenTo;
     }
 
-    private void refreshPlayerSearchUI(UUID uuid, Class<? extends SearchUI> uiClass) {
-        SearchUI ui = searchUISToListenTo.get(uuid);
+    private void refreshPlayerSearchUI(UUID uuid, Class<? extends SearchUI<?>> uiClass) {
+        SearchUI<?> ui = searchUISToListenTo.get(uuid);
         if (uiClass.isInstance(ui)) {
             ui.updateCurrentSearchUIItems();
         }

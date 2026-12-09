@@ -1,11 +1,16 @@
 placementRange: 30
-dragToMove: false
+dragToMove: true
+preview:
+  hologramEnabled: true
+  maxHologramEntities: 800
+updateChecker:
+  enabled: true
 performance:
   maxBlocksPerTick: 4000
   maxTickTimeMs: 6
 textSettings:
   block: quartz_block
-  fontName: DejaVu Sans
+  fontName: Arial
   fontSize: 15
   fontStyle: BOLD
   underline: false

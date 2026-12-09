@@ -13,23 +13,29 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
-public class FontSizeSearchUI extends SearchUI {
+public class FontSizeSearchUI extends SearchUI<FontSize> {
 
     public FontSizeSearchUI(Player player) {
         super(ChatColor.GREEN + "Select size", "Search a font size...", player);
     }
 
     @Override
-    public ArrayList<ItemStack> getSearchedItems(String searched) {
-        String query = searched.toUpperCase(Locale.ROOT);
-        ArrayList<ItemStack> results = new ArrayList<>();
-        for (FontSize fontSize : FontSize.values()) {
-            for (String searchKeyword : fontSize.getSearchKeywords()) {
-                if (searchKeyword.contains(query)) {
-                    results.add(getFontSizeItemStack(fontSize));
+    protected List<FontSize> getFilteredEntries(String query) {
+        FontSize[] all = FontSize.values();
+        if (query.isEmpty()) {
+            return Arrays.asList(all);
+        }
+        String upper = query.toUpperCase(Locale.ROOT);
+        List<FontSize> results = new ArrayList<>();
+        for (FontSize fontSize : all) {
+            for (String keyword : fontSize.getSearchKeywords()) {
+                if (keyword.contains(upper)) {
+                    results.add(fontSize);
                     break;
                 }
             }
@@ -38,14 +44,7 @@ public class FontSizeSearchUI extends SearchUI {
     }
 
     @Override
-    public void updateAllItems() {
-        allItems.clear();
-        for (FontSize fontSize : FontSize.values()) {
-            allItems.add(getFontSizeItemStack(fontSize));
-        }
-    }
-
-    private ItemStack getFontSizeItemStack(FontSize fontSize) {
+    protected ItemStack buildItemStack(FontSize fontSize) {
         int size = fontSize.getNumber();
         ItemStack itemStack = UIUtil.getSkullByString(fontSize.getSkullData());
         ItemMeta itemMeta = Objects.requireNonNull(itemStack.getItemMeta());

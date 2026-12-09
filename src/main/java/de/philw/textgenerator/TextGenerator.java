@@ -17,10 +17,14 @@ import de.philw.textgenerator.ui.value.Block;
 import de.philw.textgenerator.utils.ActiveBlocksTracker;
 import de.philw.textgenerator.utils.CompatUtil;
 import de.philw.textgenerator.utils.GenerateUtil;
+import de.philw.textgenerator.utils.ModrinthUpdateChecker;
 import org.bstats.bukkit.Metrics;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
+import org.bukkit.World;
 import org.bukkit.command.PluginCommand;
+import org.bukkit.entity.Display;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 
 public final class TextGenerator extends JavaPlugin {
@@ -28,12 +32,15 @@ public final class TextGenerator extends JavaPlugin {
     private static TextGenerator INSTANCE;
     private SearchUIListener searchUIListener;
     private TextGeneratorCommand textGeneratorCommand;
+    private ModrinthUpdateChecker updateChecker;
     public static NamespacedKey UI_DATA_KEY;
+    public static NamespacedKey HOLOGRAM_KEY;
 
     @Override
     public void onEnable() {
         INSTANCE = this;
         UI_DATA_KEY = new NamespacedKey(this, "ui-data");
+        HOLOGRAM_KEY = new NamespacedKey(this, "preview-hologram");
         new Metrics(this, 19024);
 
         registerEventsAndCommandAndManager();
@@ -41,11 +48,23 @@ public final class TextGenerator extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (updateChecker != null) {
+            updateChecker.stop();
+            updateChecker = null;
+        }
         if (textGeneratorCommand != null) {
             for (CurrentEditedText currentEditedText : textGeneratorCommand.getCurrentEditedTexts().values()) {
                 currentEditedText.finalizeOnShutdown();
             }
             textGeneratorCommand.getCurrentEditedTexts().clear();
+        }
+        // Safety sweep: remove any lingering preview hologram entities (BlockDisplay + TextDisplay)
+        for (World world : Bukkit.getWorlds()) {
+            for (Display display : world.getEntitiesByClass(Display.class)) {
+                if (display.getPersistentDataContainer().has(HOLOGRAM_KEY, PersistentDataType.BYTE)) {
+                    display.remove();
+                }
+            }
         }
         GeneratedTextsManager.saveSync();
         PlayerSettingsManager.saveSync();
@@ -88,6 +107,13 @@ public final class TextGenerator extends JavaPlugin {
         // PlaceholderAPI hook
         if (getServer().getPluginManager().getPlugin("PlaceholderAPI") != null) {
             new GeneratedTextsHolder().register();
+        }
+
+        // Async Modrinth update checker
+        if (ConfigManager.isUpdateCheckerEnabled()) {
+            updateChecker = new ModrinthUpdateChecker(this);
+            Bukkit.getPluginManager().registerEvents(updateChecker, this);
+            updateChecker.start();
         }
     }
 

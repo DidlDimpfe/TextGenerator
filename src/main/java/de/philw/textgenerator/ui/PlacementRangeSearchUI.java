@@ -13,23 +13,29 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
-public class PlacementRangeSearchUI extends SearchUI {
+public class PlacementRangeSearchUI extends SearchUI<PlacementRange> {
 
     public PlacementRangeSearchUI(Player player) {
         super(ChatColor.GREEN + "Select a placement range", "Search a placement range...", player);
     }
 
     @Override
-    public ArrayList<ItemStack> getSearchedItems(String searched) {
-        String query = searched.toUpperCase(Locale.ROOT);
-        ArrayList<ItemStack> results = new ArrayList<>();
-        for (PlacementRange placementRange : PlacementRange.values()) {
-            for (String searchKeyword : placementRange.getSearchKeywords()) {
-                if (searchKeyword.contains(query)) {
-                    results.add(getPlacementRangeItemStack(placementRange));
+    protected List<PlacementRange> getFilteredEntries(String query) {
+        PlacementRange[] all = PlacementRange.values();
+        if (query.isEmpty()) {
+            return Arrays.asList(all);
+        }
+        String upper = query.toUpperCase(Locale.ROOT);
+        List<PlacementRange> results = new ArrayList<>();
+        for (PlacementRange placementRange : all) {
+            for (String keyword : placementRange.getSearchKeywords()) {
+                if (keyword.contains(upper)) {
+                    results.add(placementRange);
                     break;
                 }
             }
@@ -38,14 +44,7 @@ public class PlacementRangeSearchUI extends SearchUI {
     }
 
     @Override
-    public void updateAllItems() {
-        allItems.clear();
-        for (PlacementRange placementRange : PlacementRange.values()) {
-            allItems.add(getPlacementRangeItemStack(placementRange));
-        }
-    }
-
-    private ItemStack getPlacementRangeItemStack(PlacementRange placementRange) {
+    protected ItemStack buildItemStack(PlacementRange placementRange) {
         int size = placementRange.getNumber();
         ItemStack itemStack = UIUtil.getSkullByString(placementRange.getSkullData());
         ItemMeta itemMeta = Objects.requireNonNull(itemStack.getItemMeta());

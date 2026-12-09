@@ -57,7 +57,7 @@ public final class PlayerSettingsManager {
     public static String getFontName(UUID uuid) {
         String raw = data.getString(uuid + ".fontName");
         if (raw != null && Validator.isValidFont(raw)) {
-            return FontManager.resolveRenderableFontName(raw);
+            return FontManager.resolveDisplayFontName(raw);
         }
         return ConfigManager.getFontName();
     }

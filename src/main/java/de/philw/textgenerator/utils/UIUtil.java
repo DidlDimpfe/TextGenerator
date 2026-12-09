@@ -17,17 +17,25 @@ public final class UIUtil {
         return CompatUtil.createTexturedSkull(textureValue);
     }
 
-    public static boolean isPageValid(List<ItemStack> items, int page, int spaces) {
+    public static boolean isPageValid(int itemCount, int page, int spaces) {
         if (page <= 0 || spaces <= 0) return false;
         int lowerBound = (page - 1) * spaces;
-        return items.size() > lowerBound;
+        return itemCount > lowerBound;
     }
 
-    public static int getMaxPage(List<ItemStack> items, int spaces) {
-        if (items.isEmpty() || spaces <= 0) {
+    public static boolean isPageValid(List<?> items, int page, int spaces) {
+        return isPageValid(items == null ? 0 : items.size(), page, spaces);
+    }
+
+    public static int getMaxPage(int itemCount, int spaces) {
+        if (itemCount <= 0 || spaces <= 0) {
             return 1;
         }
-        return (items.size() + spaces - 1) / spaces;
+        return (itemCount + spaces - 1) / spaces;
+    }
+
+    public static int getMaxPage(List<?> items, int spaces) {
+        return getMaxPage(items == null ? 0 : items.size(), spaces);
     }
 
     public static List<ItemStack> getPageItems(List<ItemStack> itemStacks, int page, int spaces) {

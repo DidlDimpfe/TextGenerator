@@ -60,3 +60,4 @@ placementRangeIndexUIDenied: "♦denied♦&rYou cannot change the distance betwe
 helpRequested: "♦info♦&rSee the available commands here: https://modrinth.com/plugin/textgenerator"
 searchChatPrompt: "♦info♦&rType your search query in chat, or type \"cancel\" to abort."
 searchChatCancelled: "♦info♦&rSearch cancelled."
+updateAvailable: "♦info♦&rA new version &a(v{0}) &ris available on Modrinth (current: &ev{1}&r)!"

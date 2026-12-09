@@ -6,6 +6,9 @@ import de.philw.textgenerator.manager.ConfigManager;
 import de.philw.textgenerator.manager.GeneratedTextsManager;
 import de.philw.textgenerator.manager.MessagesManager;
 import de.philw.textgenerator.manager.PlayerSettingsManager;
+import de.philw.textgenerator.preview.GreedyMesher;
+import de.philw.textgenerator.preview.HybridPreviewRenderer;
+import de.philw.textgenerator.preview.TextPreviewRenderer;
 import de.philw.textgenerator.utils.ActiveBlocksTracker;
 import de.philw.textgenerator.utils.BlockPos;
 import de.philw.textgenerator.utils.CompatUtil;
@@ -18,16 +21,19 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.World;
-import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.type.Slab;
+import org.bukkit.block.data.type.Stairs;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 public class CurrentEditedText {
@@ -37,28 +43,39 @@ public class CurrentEditedText {
     public static final int VALID = 2;
     public static final int WOULD_OVERRIDE_OTHER_BLOCKS = 3;
 
-    private static final BlockData REDSTONE_MARKER_DATA = Material.REDSTONE_BLOCK.createBlockData();
-
     private final Player player;
     private final UUID playerUuid;
     private final World world;
+    private final int worldMinY;
+    private final int worldMaxY;
     private final List<BukkitTask> dragToMoveTasks = new ArrayList<>();
-    private final Map<Long, BlockData> currentlyPlacedBlocks = new LinkedHashMap<>();
+    private final TextPreviewRenderer previewRenderer;
+    private final Set<Long> pendingWorldRemoval = new HashSet<>();
 
     private TextInstance textInstance;
     private String[][] blocks;
-    private FastBlockUpdate activeUpdate;
-    private int nonAirBlockCount;
+    private List<GreedyMesher.MeshRect> meshRects = Collections.emptyList();
+    private List<GreedyMesher.MeshRect> originalActualMeshRects;
+    private FastBlockUpdate activeWorldUpdate;
     private int generateSuccess;
     private boolean hasValidPosition;
     private boolean notTheSameAsItWas;
+    private boolean closed;
+    private int dragTickCounter;
     private Location previousPlayerLocation;
+
+    // Fast-fail collision cache: test the last colliding grid cell first on the next move
+    private int lastCollisionRow = -1;
+    private int lastCollisionCol = -1;
 
     public CurrentEditedText(Player player, String wantedText) { // For first Generate
         this.player = player;
         this.playerUuid = player.getUniqueId();
         this.world = player.getWorld();
+        this.worldMinY = world.getMinHeight();
+        this.worldMaxY = world.getMaxHeight();
         this.previousPlayerLocation = player.getLocation().clone();
+        this.previewRenderer = new HybridPreviewRenderer(player, world);
 
         int placementRange = PlayerSettingsManager.getPlacementRange(playerUuid);
         Location initialMiddle = getMiddleLocationFromPlayersSight(player, placementRange);
@@ -93,14 +110,8 @@ public class CurrentEditedText {
 
         generateSuccess = VALID;
         updateBlockArray();
-        NoMoveWhileGenerateListener.add(playerUuid);
-        updateBlocksInWorld(false, () -> {
-            NoMoveWhileGenerateListener.remove(playerUuid);
-            if (hasValidPosition) {
-                blinkAroundTheEdge();
-                playSound();
-            }
-        });
+        updatePreview(false);
+        playSound();
         if (textInstance.isDragToMove()) {
             addDragToMoveTasks();
         }
@@ -113,7 +124,10 @@ public class CurrentEditedText {
         this.world = textInstance.getTopLeftLocation().getWorld() != null
                 ? textInstance.getTopLeftLocation().getWorld()
                 : player.getWorld();
+        this.worldMinY = world.getMinHeight();
+        this.worldMaxY = world.getMaxHeight();
         this.previousPlayerLocation = player.getLocation().clone();
+        this.previewRenderer = new HybridPreviewRenderer(player, world);
 
         textInstance.setPlacementRange(PlayerSettingsManager.getPlacementRange(playerUuid));
         textInstance.setDragToMove(false);
@@ -121,39 +135,112 @@ public class CurrentEditedText {
 
         updateBlockArray();
         this.notTheSameAsItWas = false;
-        this.hasValidPosition = true;
 
-        for (int heightIndex = 0; heightIndex < blocks.length; heightIndex++) {
-            for (int widthIndex = 0; widthIndex < blocks[0].length; widthIndex++) {
-                String expected = blocks[heightIndex][widthIndex];
-                if (expected == null) {
-                    continue;
-                }
-                Location blockLoc = GenerateUtil.editLocation(textInstance,
-                        textInstance.getTopLeftLocation(), widthIndex, heightIndex, 0, 0, 0, 0);
-                if (blockLoc == null || !CompatUtil.isWithinWorldHeight(world, blockLoc.getBlockY())) {
+        FastBlockUpdate clearOriginal = new FastBlockUpdate(
+                TextGenerator.getInstance(),
+                world,
+                ConfigManager.getMaxBlocksPerTick(),
+                ConfigManager.getMaxTickTimeNanos(),
+                Math.max(64, meshRects.size() * 4)
+        );
+
+        Location topLeft = textInstance.getTopLeftLocation();
+        int topX = topLeft.getBlockX();
+        int topY = topLeft.getBlockY();
+        int topZ = topLeft.getBlockZ();
+        Direction dir = textInstance.getDirection();
+
+        // Track what actually exists in the real world so the hologram mirrors reality until /tg reset
+        String[][] actualBlocks = new String[blocks.length][blocks[0].length];
+
+        for (GreedyMesher.MeshRect rect : meshRects) {
+            String expected = rect.blockDataString();
+            for (int dr = 0; dr < rect.height(); dr++) {
+                int r = rect.row() + dr;
+                int y = topY - r;
+                if (y < worldMinY || y >= worldMaxY) {
                     notTheSameAsItWas = true;
                     continue;
                 }
-                Block worldBlock = world.getBlockAt(blockLoc);
-                BlockData actualData = worldBlock.getBlockData();
-                long packed = BlockPos.pack(blockLoc);
-
-                if (actualData.getMaterial() == Material.AIR) {
-                    notTheSameAsItWas = true;
-                    continue;
-                }
-
-                currentlyPlacedBlocks.put(packed, actualData);
-                ActiveBlocksTracker.claim(world, packed, playerUuid);
-
-                if (!actualData.getAsString().contains(expected)) {
-                    notTheSameAsItWas = true;
+                for (int dc = 0; dc < rect.width(); dc++) {
+                    int col = rect.col() + dc;
+                    int x = toWorldX(topX, col, dir);
+                    int z = toWorldZ(topZ, col, dir);
+                    BlockData actualData = world.getBlockData(x, y, z);
+                    if (actualData.getMaterial() == Material.AIR) {
+                        notTheSameAsItWas = true;
+                        continue;
+                    }
+                    if (!matchesExpectedBlock(actualData, expected)) {
+                        notTheSameAsItWas = true;
+                        continue;
+                    }
+                    actualBlocks[r][col] = expected;
+                    long packed = BlockPos.pack(x, y, z);
+                    pendingWorldRemoval.add(packed);
+                    clearOriginal.addBlock(packed, FastBlockUpdate.AIR_DATA);
                 }
             }
         }
-        blinkAroundTheEdge();
-        playSound();
+
+        if (notTheSameAsItWas) {
+            this.blocks = actualBlocks;
+            this.meshRects = GreedyMesher.mesh(actualBlocks);
+        }
+        this.originalActualMeshRects = this.meshRects;
+
+        clearOriginal.setOnBlockApplied((pos, data) -> pendingWorldRemoval.remove(pos));
+        clearOriginal.setOnComplete(() -> {
+            if (activeWorldUpdate == clearOriginal) {
+                activeWorldUpdate = null;
+            }
+            // Wait 1 tick so Paper flushes the real AIR chunk-section updates to the client BEFORE
+            // FakeBlockPreviewRenderer sends client-side blocks (prevents AIR packets wiping the preview)
+            Bukkit.getScheduler().runTaskLater(TextGenerator.getInstance(), () -> {
+                if (closed || !player.isOnline()) {
+                    return;
+                }
+                updatePreview(false);
+                playSound();
+            }, 1L);
+        });
+        activeWorldUpdate = clearOriginal;
+        clearOriginal.run();
+    }
+
+    private static boolean matchesExpectedBlock(BlockData actualData, String expectedString) {
+        BlockData expectedData = GenerateUtil.parseBlockData(expectedString);
+        if (expectedData == null) {
+            return actualData.getAsString().contains(expectedString);
+        }
+        if (actualData.getMaterial() != expectedData.getMaterial()) {
+            return false;
+        }
+        if (expectedData instanceof Slab expectedSlab && actualData instanceof Slab actualSlab) {
+            return actualSlab.getType() == expectedSlab.getType();
+        }
+        if (expectedData instanceof Stairs expectedStairs && actualData instanceof Stairs actualStairs) {
+            // Compare half + facing, ignoring vanilla's auto-connected corner shape (inner_left/outer_right)
+            return actualStairs.getHalf() == expectedStairs.getHalf()
+                    && actualStairs.getFacing() == expectedStairs.getFacing();
+        }
+        return true;
+    }
+
+    private static int toWorldX(int topX, int col, Direction dir) {
+        return switch (dir) {
+            case EAST -> topX + col;
+            case WEST -> topX - col;
+            case NORTH, SOUTH -> topX;
+        };
+    }
+
+    private static int toWorldZ(int topZ, int col, Direction dir) {
+        return switch (dir) {
+            case SOUTH -> topZ + col;
+            case NORTH -> topZ - col;
+            case EAST, WEST -> topZ;
+        };
     }
 
     private Direction resolveTextDirection(Player player) {
@@ -166,29 +253,34 @@ public class CurrentEditedText {
 
     private void addDragToMoveTasks() {
         stopDragToMoveTasks();
+        // 1-tick cadence (20 Hz) paired with 1-tick translation interpolation for immediate, fluid response
         dragToMoveTasks.add(Bukkit.getScheduler().runTaskTimer(TextGenerator.getInstance(), () -> {
-            if (!player.isOnline() || !player.getWorld().equals(world)) {
+            if (closed || !player.isOnline() || !player.getWorld().equals(world)) {
                 return;
             }
+            dragTickCounter++;
+            // For massive texts using fake-block fallback (> maxHologramEntities), update smoothly at 10 Hz
+            // instead of freezing while the mouse moves
+            if (de.philw.textgenerator.preview.BlockDisplayPreviewRenderer.countCells(meshRects) > ConfigManager.getMaxHologramEntities()
+                    && (dragTickCounter & 1) != 0) {
+                return;
+            }
+
             Location currentLoc = player.getLocation();
             boolean sameWorld = previousPlayerLocation != null
                     && currentLoc.getWorld() != null
                     && currentLoc.getWorld().equals(previousPlayerLocation.getWorld());
 
-            // Lag protection for very large texts: wait until the player pauses movement/turning
-            if (nonAirBlockCount > 10000) {
-                if (!sameWorld || !currentLoc.equals(previousPlayerLocation)) {
-                    previousPlayerLocation = currentLoc.clone();
-                    return;
-                }
-            } else if (nonAirBlockCount > 5000) {
-                if (!sameWorld
-                        || !currentLoc.getDirection().equals(previousPlayerLocation.getDirection())
-                        || currentLoc.distanceSquared(previousPlayerLocation) > 1.0) {
-                    previousPlayerLocation = currentLoc.clone();
-                    return;
-                }
+            // Skip work only when the player truly stood completely still
+            if (sameWorld
+                    && currentLoc.getX() == previousPlayerLocation.getX()
+                    && currentLoc.getY() == previousPlayerLocation.getY()
+                    && currentLoc.getZ() == previousPlayerLocation.getZ()
+                    && currentLoc.getYaw() == previousPlayerLocation.getYaw()
+                    && currentLoc.getPitch() == previousPlayerLocation.getPitch()) {
+                return;
             }
+
             previousPlayerLocation = currentLoc.clone();
             refreshBlocksByPlayersSight();
         }, 1L, 1L));
@@ -226,154 +318,208 @@ public class CurrentEditedText {
         }
         if (directionChanged) {
             textInstance.setDirection(playerWantsDirection);
-            // Stairs need updated facing metadata when direction changes
             if (textInstance.getFontSize() < 9) {
                 updateBlockArray();
             }
         }
         textInstance.setMiddleLocation(newMiddleLocation);
-        updateBlocksInWorld(true, null);
+        updatePreview(true);
     }
 
-    public void updateBlocksInWorld(boolean sendMessage) {
-        updateBlocksInWorld(sendMessage, null);
-    }
-
-    private void updateBlocksInWorld(boolean sendMessage, Runnable onComplete) {
+    private void updatePreview(boolean sendCollisionMessage) {
         updateTopLeftLocation();
+        boolean wasValid = hasValidPosition;
+        hasValidPosition = checkSpaceAtCurrentLocation();
 
-        if (activeUpdate != null) {
-            activeUpdate.cancel();
-            activeUpdate = null;
+        previewRenderer.update(
+                textInstance.getTopLeftLocation(),
+                textInstance.getDirection(),
+                blocks,
+                meshRects,
+                hasValidPosition
+        );
+
+        if (!hasValidPosition) {
+            if (!sendCollisionMessage) {
+                generateSuccess = WOULD_OVERRIDE_OTHER_BLOCKS;
+            } else if (wasValid) {
+                player.sendMessage(MessagesManager.getMessage("textCannotBeBuildBecauseItWouldOverrideOtherBlocks"));
+            }
+        }
+    }
+
+    /**
+     * Zero-CraftBlock-allocation collision check:
+     * 1) O(1) vertical world-bounds check.
+     * 2) O(1) last-collision hint fast-fail when dragging across obstacles.
+     * 3) Iterates only non-null greedy mesh rectangles using world.getType(x, y, z).
+     */
+    private boolean checkSpaceAtCurrentLocation() {
+        Location topLeft = textInstance.getTopLeftLocation();
+        if (topLeft == null || blocks == null || blocks.length == 0 || blocks[0].length == 0) {
+            return false;
+        }
+        int topX = topLeft.getBlockX();
+        int topY = topLeft.getBlockY();
+        int topZ = topLeft.getBlockZ();
+
+        // If the edited text has no blocks left in the world (all broken), it cannot collide
+        if (meshRects.isEmpty()) {
+            return true;
         }
 
-        Map<Long, BlockData> targetBlocks = computeTargetBlocks();
-        boolean valid = targetBlocks != null && checkSpaceForTarget(targetBlocks);
+        // Fast O(1) world-height bounding check for the entire text
+        if (topY >= worldMaxY || (topY - blocks.length + 1) < worldMinY) {
+            return false;
+        }
 
-        if (!valid) {
-            hasValidPosition = false;
-            Map<Long, BlockData> markerTarget = new LinkedHashMap<>(1);
-            Location mid = textInstance.getMiddleLocation();
-            if (mid != null && CompatUtil.isWithinWorldHeight(world, mid.getBlockY())) {
-                long midPacked = BlockPos.pack(mid);
-                Block midBlock = BlockPos.getBlock(world, midPacked);
-                // Only place the redstone error marker if it will NOT overwrite a foreign block
-                if (midBlock.getType() == Material.AIR || currentlyPlacedBlocks.containsKey(midPacked)) {
-                    markerTarget.put(midPacked, REDSTONE_MARKER_DATA);
+        Direction dir = textInstance.getDirection();
+        Map<Long, UUID> worldActive = ActiveBlocksTracker.getWorldMap(world);
+        boolean hasActiveOthers = worldActive != null && !worldActive.isEmpty();
+        boolean hasPendingRemovals = !pendingWorldRemoval.isEmpty();
+
+        // Fast-fail hint: re-check the previously colliding cell first (O(1) fail while dragging over walls)
+        if (lastCollisionRow >= 0 && lastCollisionRow < blocks.length
+                && lastCollisionCol >= 0 && lastCollisionCol < blocks[0].length
+                && blocks[lastCollisionRow][lastCollisionCol] != null) {
+            int hx = toWorldX(topX, lastCollisionCol, dir);
+            int hy = topY - lastCollisionRow;
+            int hz = toWorldZ(topZ, lastCollisionCol, dir);
+            if (isCellBlocked(hx, hy, hz, hasPendingRemovals, hasActiveOthers, worldActive)) {
+                return false;
+            }
+        }
+
+        // Iterate only occupied mesh rectangles (skips ~65% empty null cells)
+        for (GreedyMesher.MeshRect rect : meshRects) {
+            int baseRow = rect.row();
+            int baseCol = rect.col();
+            int rectH = rect.height();
+            int rectW = rect.width();
+            for (int dr = 0; dr < rectH; dr++) {
+                int r = baseRow + dr;
+                int y = topY - r;
+                for (int dc = 0; dc < rectW; dc++) {
+                    int c = baseCol + dc;
+                    int x = toWorldX(topX, c, dir);
+                    int z = toWorldZ(topZ, c, dir);
+                    if (isCellBlocked(x, y, z, hasPendingRemovals, hasActiveOthers, worldActive)) {
+                        lastCollisionRow = r;
+                        lastCollisionCol = c;
+                        return false;
+                    }
                 }
             }
-            applyDiff(markerTarget, onComplete);
+        }
 
-            if (sendMessage) {
-                player.sendMessage(MessagesManager.getMessage("textCannotBeBuildBecauseItWouldOverrideOtherBlocks"));
+        lastCollisionRow = -1;
+        lastCollisionCol = -1;
+        return true;
+    }
+
+    private boolean isCellBlocked(int x, int y, int z,
+                                  boolean hasPendingRemovals,
+                                  boolean hasActiveOthers,
+                                  Map<Long, UUID> worldActive) {
+        if (hasPendingRemovals && pendingWorldRemoval.contains(BlockPos.pack(x, y, z))) {
+            return false;
+        }
+        // RegionAccessor#getType(x, y, z) avoids allocating a CraftBlock object per check
+        if (world.getType(x, y, z) != Material.AIR) {
+            return true;
+        }
+        if (hasActiveOthers) {
+            UUID owner = worldActive.get(BlockPos.pack(x, y, z));
+            return owner != null && !owner.equals(playerUuid);
+        }
+        return false;
+    }
+
+    private void materializeIntoWorld(TextInstance instance, List<GreedyMesher.MeshRect> rects,
+                                      boolean sync, Runnable onComplete) {
+        if (activeWorldUpdate != null) {
+            if (sync) {
+                activeWorldUpdate.flushImmediately();
             } else {
-                generateSuccess = WOULD_OVERRIDE_OTHER_BLOCKS;
+                activeWorldUpdate.cancel();
+            }
+            activeWorldUpdate = null;
+        }
+        pendingWorldRemoval.clear();
+
+        Location topLeft = instance.getTopLeftLocation();
+        if (topLeft == null || rects == null || rects.isEmpty()) {
+            if (onComplete != null) {
+                onComplete.run();
             }
             return;
         }
 
-        hasValidPosition = true;
-        applyDiff(targetBlocks, onComplete);
-    }
-
-    private Map<Long, BlockData> computeTargetBlocks() {
-        Location topLeft = textInstance.getTopLeftLocation();
-        if (topLeft == null || blocks == null || blocks.length == 0 || blocks[0].length == 0) {
-            return null;
+        int estimatedBlocks = 0;
+        for (GreedyMesher.MeshRect rect : rects) {
+            estimatedBlocks += rect.width() * rect.height();
         }
 
-        Map<Long, BlockData> target = new LinkedHashMap<>(Math.max(16, nonAirBlockCount * 2));
-        for (int heightIndex = 0; heightIndex < blocks.length; heightIndex++) {
-            String[] row = blocks[heightIndex];
-            for (int widthIndex = 0; widthIndex < row.length; widthIndex++) {
-                String dataStr = row[widthIndex];
-                if (dataStr == null) {
-                    continue;
-                }
-                Location loc = GenerateUtil.editLocation(textInstance, topLeft, widthIndex, heightIndex, 0, 0, 0, 0);
-                if (loc == null || !CompatUtil.isWithinWorldHeight(world, loc.getBlockY())) {
-                    return null;
-                }
-                BlockData blockData = GenerateUtil.parseBlockData(dataStr);
-                if (blockData != null) {
-                    target.put(BlockPos.pack(loc), blockData);
-                }
-            }
-        }
-        return target;
-    }
-
-    private boolean checkSpaceForTarget(Map<Long, BlockData> targetBlocks) {
-        for (long packed : targetBlocks.keySet()) {
-            if (currentlyPlacedBlocks.containsKey(packed)) {
-                continue;
-            }
-            Block block = BlockPos.getBlock(world, packed);
-            if (block.getType() != Material.AIR) {
-                return false;
-            }
-            // Also do not collide with another player's active preview
-            if (ActiveBlocksTracker.isPreviewBlock(block) && !ActiveBlocksTracker.isOwnedBy(world, packed, playerUuid)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Computes and schedules only the changed blocks between currentlyPlacedBlocks and targetBlocks.
-     */
-    private void applyDiff(Map<Long, BlockData> targetBlocks, Runnable onComplete) {
-        FastBlockUpdate update = new FastBlockUpdate(
+        FastBlockUpdate builder = new FastBlockUpdate(
                 TextGenerator.getInstance(),
                 world,
                 ConfigManager.getMaxBlocksPerTick(),
-                ConfigManager.getMaxTickTimeNanos()
+                ConfigManager.getMaxTickTimeNanos(),
+                estimatedBlocks
         );
 
-        // 1. Remove blocks no longer in the target shape
-        for (Long oldPos : currentlyPlacedBlocks.keySet()) {
-            if (!targetBlocks.containsKey(oldPos)) {
-                update.addBlock(oldPos, FastBlockUpdate.AIR_DATA);
+        int topX = topLeft.getBlockX();
+        int topY = topLeft.getBlockY();
+        int topZ = topLeft.getBlockZ();
+        Direction dir = instance.getDirection();
+
+        long[] trackedPositions = new long[estimatedBlocks];
+        int trackedCount = 0;
+
+        for (GreedyMesher.MeshRect rect : rects) {
+            BlockData blockData = GenerateUtil.parseBlockData(rect.blockDataString());
+            if (blockData == null) {
+                continue;
+            }
+            int baseRow = rect.row();
+            int baseCol = rect.col();
+            for (int dc = 0; dc < rect.width(); dc++) {
+                // Column-major order keeps all vertical blocks in the exact same (chunkX, chunkZ)
+                int col = baseCol + dc;
+                int x = toWorldX(topX, col, dir);
+                int z = toWorldZ(topZ, col, dir);
+                for (int dr = 0; dr < rect.height(); dr++) {
+                    int y = topY - (baseRow + dr);
+                    if (y < worldMinY || y >= worldMaxY) {
+                        continue;
+                    }
+                    long pos = BlockPos.pack(x, y, z);
+                    ActiveBlocksTracker.claim(world, pos, playerUuid);
+                    builder.addBlock(pos, blockData);
+                    trackedPositions[trackedCount++] = pos;
+                }
             }
         }
 
-        // 2. Place only new or changed blocks
-        for (Map.Entry<Long, BlockData> entry : targetBlocks.entrySet()) {
-            long pos = entry.getKey();
-            BlockData newData = entry.getValue();
-            BlockData existingData = currentlyPlacedBlocks.get(pos);
-            if (existingData == null || !existingData.equals(newData)) {
-                update.addBlock(pos, newData);
+        final int finalTrackedCount = trackedCount;
+        builder.setOnComplete(() -> {
+            for (int i = 0; i < finalTrackedCount; i++) {
+                ActiveBlocksTracker.release(world, trackedPositions[i], playerUuid);
             }
-        }
-
-        update.setOnBlockApplied((packedPos, appliedData) -> {
-            if (appliedData.getMaterial() == Material.AIR) {
-                currentlyPlacedBlocks.remove(packedPos);
-                ActiveBlocksTracker.release(world, packedPos, playerUuid);
-            } else {
-                currentlyPlacedBlocks.put(packedPos, appliedData);
-                ActiveBlocksTracker.claim(world, packedPos, playerUuid);
-            }
-        });
-
-        update.setOnComplete(() -> {
-            if (activeUpdate == update) {
-                activeUpdate = null;
+            if (activeWorldUpdate == builder) {
+                activeWorldUpdate = null;
             }
             if (onComplete != null) {
                 onComplete.run();
             }
         });
 
-        activeUpdate = update;
-        update.run();
-    }
-
-    public void releaseTrackedBlocks() {
-        ActiveBlocksTracker.releaseAll(world, currentlyPlacedBlocks.keySet(), playerUuid);
-        currentlyPlacedBlocks.clear();
+        activeWorldUpdate = builder;
+        if (sync) {
+            builder.flushImmediately();
+        } else {
+            builder.run();
+        }
     }
 
     public boolean move(int fromViewX, int fromViewY, int fromViewZ) {
@@ -392,61 +538,68 @@ public class CurrentEditedText {
             return false;
         }
 
-        // Validate full text bounds & collisions before committing the move
         textInstance.setMiddleLocation(wantedMiddle);
         updateTopLeftLocation();
-        Map<Long, BlockData> candidateTarget = computeTargetBlocks();
-        if (candidateTarget == null || !checkSpaceForTarget(candidateTarget)) {
+        if (!checkSpaceAtCurrentLocation()) {
             textInstance.setMiddleLocation(oldMiddle);
             textInstance.setTopLeftLocation(oldTopLeft);
             return false;
         }
 
-        updateBlocksInWorld(true, null);
+        updatePreview(true);
         return true;
     }
 
     public void moveToPreviousState() {
+        closed = true;
         stopDragToMoveTasks();
+        previewRenderer.clear();
         TextInstance previous = textInstance.getPreviousTextInstance();
         if (previous == null) {
-            destroy();
             return;
         }
         textInstance = previous;
-        updateBlockArray();
-        updateBlocksInWorld(false, () -> {
-            if (hasValidPosition) {
-                save(false);
-                releaseTrackedBlocks();
-                blinkAroundTheEdge();
-                playSound();
-            } else {
-                releaseTrackedBlocks();
-            }
+        if (originalActualMeshRects != null) {
+            this.meshRects = originalActualMeshRects;
+        } else {
+            updateBlockArray();
+            updateTopLeftLocation();
+        }
+        materializeIntoWorld(textInstance, meshRects, false, () -> {
+            save(false);
+            blinkAroundTheEdge();
+            playSound();
         });
     }
 
     private Location getMiddleLocationFromPlayersSight(Player player, int range) {
         Location eye = player.getEyeLocation();
         Vector normalVector = eye.getDirection().normalize();
+        double eyeX = eye.getX();
+        double eyeY = eye.getY();
+        double eyeZ = eye.getZ();
+        double dirX = normalVector.getX();
+        double dirY = normalVector.getY();
+        double dirZ = normalVector.getZ();
 
         int lastX = eye.getBlockX();
         int lastY = eye.getBlockY();
         int lastZ = eye.getBlockZ();
+        boolean hasPending = !pendingWorldRemoval.isEmpty();
 
         for (int i = 1; i <= range; i++) {
-            int nextX = (int) Math.floor(eye.getX() + normalVector.getX() * i);
-            int nextY = (int) Math.floor(eye.getY() + normalVector.getY() * i);
-            int nextZ = (int) Math.floor(eye.getZ() + normalVector.getZ() * i);
+            int nextX = (int) Math.floor(eyeX + dirX * i);
+            int nextY = (int) Math.floor(eyeY + dirY * i);
+            int nextZ = (int) Math.floor(eyeZ + dirZ * i);
 
-            if (!CompatUtil.isWithinWorldHeight(world, nextY)) {
-                return null;
+            if (nextY < worldMinY || nextY >= worldMaxY) {
+                // Clamp instead of returning null so drag-to-move never freezes near flat-world floor or build limit
+                int clampedY = Math.max(worldMinY, Math.min(worldMaxY - 1, lastY));
+                return new Location(world, lastX, clampedY, lastZ);
             }
 
-            long packed = BlockPos.pack(nextX, nextY, nextZ);
-            Block block = world.getBlockAt(nextX, nextY, nextZ);
-            if (block.getType() != Material.AIR && !currentlyPlacedBlocks.containsKey(packed)) {
+            if (world.getType(nextX, nextY, nextZ) != Material.AIR
+                    && (!hasPending || !pendingWorldRemoval.contains(BlockPos.pack(nextX, nextY, nextZ)))) {
                 return new Location(world, lastX, lastY, lastZ);
             }
 
@@ -462,7 +615,7 @@ public class CurrentEditedText {
     }
 
     private void blinkAroundTheEdge() {
-        if (!hasValidPosition || !player.isOnline() || !player.getWorld().equals(world)) {
+        if (!player.isOnline() || !player.getWorld().equals(world)) {
             return;
         }
         if (blocks == null || blocks.length == 0 || blocks[0].length == 0 || textInstance.getTopLeftLocation() == null) {
@@ -478,7 +631,6 @@ public class CurrentEditedText {
 
         double width = blocks[0].length + 0.2;
         double height = blocks.length + 0.2;
-        // Scale particle spacing slightly for huge texts to avoid client particle spam
         double step = Math.max(0.25, Math.min(1.0, (width + height) / 240.0));
 
         CompatUtil.spawnLimeDustParticle(player, topLeft);
@@ -509,92 +661,88 @@ public class CurrentEditedText {
     }
 
     private void updateBlockArray() {
-        this.blocks = GenerateUtil.getBlocks(textInstance);
-        int count = 0;
-        for (String[] row : blocks) {
-            for (String cell : row) {
-                if (cell != null) {
-                    count++;
-                }
-            }
-        }
-        this.nonAirBlockCount = count;
+        GenerateUtil.RenderedText rendered = GenerateUtil.renderText(textInstance);
+        this.blocks = rendered.blocks();
+        this.meshRects = rendered.rects();
+        this.lastCollisionRow = -1;
+        this.lastCollisionCol = -1;
     }
 
     public void destroy() {
+        closed = true;
         stopDragToMoveTasks();
         NoMoveWhileGenerateListener.remove(playerUuid);
-        if (activeUpdate != null) {
-            activeUpdate.cancel();
-            activeUpdate = null;
+        previewRenderer.clear();
+        if (activeWorldUpdate != null) {
+            activeWorldUpdate.flushImmediately();
+            activeWorldUpdate = null;
         }
-        applyDiff(Map.of(), () -> {
-            releaseTrackedBlocks();
-            playSound();
-        });
+        pendingWorldRemoval.clear();
+        playSound();
     }
 
     public boolean confirm(boolean save) {
+        closed = true;
         stopDragToMoveTasks();
         NoMoveWhileGenerateListener.remove(playerUuid);
+        previewRenderer.clear();
 
-        boolean valid = hasValidPosition;
-        Runnable finalizeAction = () -> {
-            if (valid) {
-                releaseTrackedBlocks();
-                if (save) {
-                    save(false);
-                }
-                blinkAroundTheEdge();
-                playSound();
-            } else {
-                // Remove error marker block cleanly
-                applyDiff(Map.of(), this::releaseTrackedBlocks);
-            }
-        };
-
-        if (activeUpdate != null && activeUpdate.isRunning()) {
-            activeUpdate.setOnComplete(() -> {
-                activeUpdate = null;
-                finalizeAction.run();
-            });
-        } else {
-            finalizeAction.run();
+        if (activeWorldUpdate != null) {
+            activeWorldUpdate.flushImmediately();
+            activeWorldUpdate = null;
         }
-        return valid;
+        pendingWorldRemoval.clear();
+
+        hasValidPosition = checkSpaceAtCurrentLocation();
+        if (!hasValidPosition) {
+            return false;
+        }
+
+        materializeIntoWorld(textInstance, meshRects, false, () -> {
+            if (save) {
+                save(false);
+            }
+            blinkAroundTheEdge();
+            playSound();
+        });
+        return true;
     }
 
-    /**
-     * Synchronous finalization safe to call from JavaPlugin#onDisable() without scheduling Bukkit tasks.
-     */
     public void finalizeOnShutdown() {
+        closed = true;
         stopDragToMoveTasks();
         NoMoveWhileGenerateListener.remove(playerUuid);
-        if (activeUpdate != null) {
-            activeUpdate.flushImmediately();
-            activeUpdate = null;
+        previewRenderer.clear();
+        if (activeWorldUpdate != null) {
+            activeWorldUpdate.flushImmediately();
+            activeWorldUpdate = null;
         }
+        pendingWorldRemoval.clear();
+
+        hasValidPosition = checkSpaceAtCurrentLocation();
         if (hasValidPosition) {
-            save(true);
-        } else {
-            // Clear any error marker synchronously
-            for (Long pos : new ArrayList<>(currentlyPlacedBlocks.keySet())) {
-                int y = BlockPos.unpackY(pos);
-                if (CompatUtil.isWithinWorldHeight(world, y)) {
-                    BlockPos.getBlock(world, pos).setBlockData(FastBlockUpdate.AIR_DATA, false);
-                }
+            materializeIntoWorld(textInstance, meshRects, true, () -> save(true));
+        } else if (!isFirstGenerate() && textInstance.getPreviousTextInstance() != null) {
+            TextInstance previous = textInstance.getPreviousTextInstance();
+            List<GreedyMesher.MeshRect> restoreRects;
+            if (originalActualMeshRects != null) {
+                restoreRects = originalActualMeshRects;
+            } else {
+                GenerateUtil.RenderedText prevRendered = GenerateUtil.renderText(previous);
+                blocks = prevRendered.blocks();
+                restoreRects = prevRendered.rects();
             }
+            materializeIntoWorld(previous, restoreRects, true, () -> {
+                textInstance = previous;
+                meshRects = restoreRects;
+                save(true);
+            });
         }
-        releaseTrackedBlocks();
     }
 
     public void reset() {
-        if (activeUpdate != null) {
-            activeUpdate.cancel();
-            activeUpdate = null;
-        }
-        // Clear existing blocks and rebuild cleanly
-        applyDiff(Map.of(), () -> updateBlocksInWorld(true, null));
+        updateBlockArray();
+        updatePreview(true);
     }
 
     public int setFontSize(int size) {
@@ -604,14 +752,14 @@ public class CurrentEditedText {
         }
         textInstance.setFontSize(size);
         updateBlockArray();
-        updateBlocksInWorld(true, null);
+        updatePreview(true);
         return VALID;
     }
 
     public void setLineSpacing(int lineSpacing) {
         textInstance.setLineSpacing(lineSpacing);
         updateBlockArray();
-        updateBlocksInWorld(true, null);
+        updatePreview(true);
     }
 
     public void setPlacementRange(int placementRange) {
@@ -623,7 +771,7 @@ public class CurrentEditedText {
         if (textInstance.getFontSize() < 9) return false;
         textInstance.setFontStyle(fontStyle);
         updateBlockArray();
-        updateBlocksInWorld(true, null);
+        updatePreview(true);
         return true;
     }
 
@@ -631,7 +779,7 @@ public class CurrentEditedText {
         if (textInstance.getFontSize() < 9) return false;
         textInstance.setFontName(fontName);
         updateBlockArray();
-        updateBlocksInWorld(true, null);
+        updatePreview(true);
         return true;
     }
 
@@ -639,7 +787,7 @@ public class CurrentEditedText {
         if (textInstance.getFontSize() < 9 && !block.hasSlabAndStairs()) return false;
         this.textInstance.setBlock(block);
         updateBlockArray();
-        updateBlocksInWorld(true, null);
+        updatePreview(true);
         return true;
     }
 
@@ -649,14 +797,15 @@ public class CurrentEditedText {
         }
         this.textInstance.setText(newText);
         updateBlockArray();
-        updateBlocksInWorld(true, null);
+        updatePreview(true);
         return true;
     }
 
     public void setDragToMoveTasks(boolean dragToMove) {
         this.textInstance.setDragToMove(dragToMove);
-        this.textInstance.setDirection(resolveTextDirection(player));
         if (dragToMove) {
+            this.previousPlayerLocation = null;
+            refreshBlocksByPlayersSight();
             addDragToMoveTasks();
         } else {
             stopDragToMoveTasks();
@@ -666,7 +815,7 @@ public class CurrentEditedText {
     public void setUnderline(boolean underline) {
         this.textInstance.setUnderline(underline);
         updateBlockArray();
-        updateBlocksInWorld(true, null);
+        updatePreview(true);
     }
 
     public boolean isNotTheSameAsItWas() {

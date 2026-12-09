@@ -5,6 +5,7 @@ import de.philw.textgenerator.font.specificFontSize.SpecificFontSize;
 import de.philw.textgenerator.manager.FontManager;
 import de.philw.textgenerator.manager.GeneratedTextsManager;
 import de.philw.textgenerator.manager.PlayerSettingsManager;
+import de.philw.textgenerator.preview.GreedyMesher;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.block.data.BlockData;
@@ -18,8 +19,12 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.font.TextAttribute;
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -29,8 +34,33 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class GenerateUtil {
 
     private static final Map<String, BlockData> BLOCK_DATA_CACHE = new ConcurrentHashMap<>();
+    private static final Map<FontKey, Font> FONT_CACHE = new ConcurrentHashMap<>();
+    private static final int RENDER_CACHE_LIMIT = 48;
+    private static final Map<RenderKey, RenderedText> RENDER_CACHE = Collections.synchronizedMap(
+            new LinkedHashMap<>(RENDER_CACHE_LIMIT + 1, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<RenderKey, RenderedText> eldest) {
+                    return size() > RENDER_CACHE_LIMIT;
+                }
+            }
+    );
+
+    // Reusable scratch TYPE_INT_RGB canvas (native accelerated drawGlyphList + zero per-render BufferedImage allocation)
+    private static final Object RASTER_LOCK = new Object();
+    private static BufferedImage scratchCanvas = new BufferedImage(512, 128, BufferedImage.TYPE_INT_RGB);
+    private static int[] scratchPixels = ((DataBufferInt) scratchCanvas.getRaster().getDataBuffer()).getData();
 
     private GenerateUtil() {
+    }
+
+    private static void ensureScratchCanvas(int neededW, int neededH) {
+        if (scratchCanvas.getWidth() >= neededW && scratchCanvas.getHeight() >= neededH) {
+            return;
+        }
+        int newW = Math.max(scratchCanvas.getWidth(), Math.max(neededW, 512));
+        int newH = Math.max(scratchCanvas.getHeight(), Math.max(neededH, 128));
+        scratchCanvas = new BufferedImage(newW, newH, BufferedImage.TYPE_INT_RGB);
+        scratchPixels = ((DataBufferInt) scratchCanvas.getRaster().getDataBuffer()).getData();
     }
 
     public static BlockData parseBlockData(String blockDataString) {
@@ -42,141 +72,213 @@ public final class GenerateUtil {
 
     public static void clearCaches() {
         BLOCK_DATA_CACHE.clear();
+        FONT_CACHE.clear();
+        RENDER_CACHE.clear();
     }
 
-    public static ArrayList<BufferedImage> stringToBufferedImages(TextInstance textInstance) {
-        String text = textInstance.getText();
-        boolean underline = textInstance.isUnderline();
-        String fontName = FontManager.resolveRenderableFontName(textInstance.getFontName());
-        int fontStyle = textInstance.getFontStyle();
-        int fontSize = textInstance.getFontSize();
-
-        String[] lines = text.split("\\\\n", -1);
-
-        Map<TextAttribute, Object> fontAttributes = new HashMap<>();
-        if (underline) {
-            fontAttributes.put(TextAttribute.UNDERLINE, TextAttribute.UNDERLINE_ON);
-        }
-        Font font = new Font(fontName, fontStyle, fontSize).deriveFont(fontAttributes);
-
-        BufferedImage measureImg = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
-        FontMetrics fontMetrics;
-        int lineHeight;
-        int ascent;
-        Graphics2D measureGraphics = measureImg.createGraphics();
-        try {
-            measureGraphics.setFont(font);
-            fontMetrics = measureGraphics.getFontMetrics();
-            lineHeight = Math.max(1, fontMetrics.getHeight());
-            ascent = fontMetrics.getAscent();
-        } finally {
-            measureGraphics.dispose();
-        }
-
-        ArrayList<BufferedImage> linesAsBufferedImages = new ArrayList<>(lines.length);
-        for (String line : lines) {
-            int width = fontMetrics.stringWidth(line);
-            if (width <= 0) {
-                // Keep empty lines safe without throwing IllegalArgumentException on 0-width BufferedImage
-                BufferedImage blank = new BufferedImage(1, Math.max(1, fontSize / 2), BufferedImage.TYPE_INT_RGB);
-                Graphics2D g = blank.createGraphics();
-                try {
-                    g.setColor(Color.WHITE);
-                    g.fillRect(0, 0, blank.getWidth(), blank.getHeight());
-                } finally {
-                    g.dispose();
-                }
-                linesAsBufferedImages.add(blank);
-                continue;
+    private static Font getCachedFont(String fontName, int fontStyle, int fontSize, boolean underline) {
+        String resolved = FontManager.resolveRenderableFontName(fontName);
+        FontKey key = new FontKey(resolved, fontStyle, fontSize, underline);
+        return FONT_CACHE.computeIfAbsent(key, k -> {
+            Font base = new Font(k.name(), k.style(), k.size());
+            if (!k.underline()) {
+                return base;
             }
+            Map<TextAttribute, Object> attrs = new HashMap<>(2);
+            attrs.put(TextAttribute.UNDERLINE, TextAttribute.UNDERLINE_ON);
+            return base.deriveFont(attrs);
+        });
+    }
 
-            BufferedImage letters = new BufferedImage(width, lineHeight, BufferedImage.TYPE_INT_RGB);
-            Graphics2D g = letters.createGraphics();
-            try {
-                g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
-                g.setColor(Color.WHITE);
-                g.fillRect(0, 0, width, lineHeight);
-                g.setFont(font);
-                g.setColor(Color.BLACK);
-                g.drawString(line, 0, ascent);
-            } finally {
-                g.dispose();
-            }
-            linesAsBufferedImages.add(letters);
+    /**
+     * Returns a cached RenderedText bundle (2D grid + greedy-meshed rectangles) for instant re-renders.
+     */
+    public static RenderedText renderText(TextInstance textInstance) {
+        boolean isSmall = textInstance.getFontSize() < 9;
+        RenderKey key = new RenderKey(
+                textInstance.getText(),
+                isSmall ? "" : FontManager.resolveRenderableFontName(textInstance.getFontName()),
+                textInstance.getFontSize(),
+                isSmall ? 0 : textInstance.getFontStyle(),
+                textInstance.isUnderline(),
+                textInstance.getLineSpacing(),
+                textInstance.getBlock().name(),
+                isSmall ? textInstance.getDirection() : null
+        );
+        RenderedText cached = RENDER_CACHE.get(key);
+        if (cached != null) {
+            return cached;
         }
-
-        return linesAsBufferedImages;
+        String[][] blocks = getBlocksUncached(textInstance);
+        List<GreedyMesher.MeshRect> rects = isSmall
+                ? GreedyMesher.mesh(blocks)
+                : GreedyMesher.meshUniform(blocks, textInstance.getBlock().getNormalBlock());
+        RenderedText rendered = new RenderedText(blocks, rects);
+        RENDER_CACHE.put(key, rendered);
+        return rendered;
     }
 
     public static String[][] getBlocks(TextInstance textInstance) {
+        return renderText(textInstance).blocks();
+    }
+
+    /**
+     * Reused TYPE_INT_RGB scratch canvas with direct DataBufferInt reads:
+     * uses Java2D's accelerated IntRgb glyph loop while allocating zero BufferedImages per render.
+     */
+    public static String[][] getBlocksUncached(TextInstance textInstance) {
         if (textInstance.getFontSize() < 9) {
             return getBlocksFromSpecificFontSize(textInstance);
         }
 
-        ArrayList<BufferedImage> linesAsBufferedImages = stringToBufferedImages(textInstance);
-        ArrayList<String[][]> lines = new ArrayList<>(linesAsBufferedImages.size());
+        String text = textInstance.getText();
+        int fontSize = textInstance.getFontSize();
+        Font font = getCachedFont(textInstance.getFontName(), textInstance.getFontStyle(), fontSize, textInstance.isUnderline());
         String normalBlock = textInstance.getBlock().getNormalBlock();
 
-        int maxWidth = 1;
-        for (BufferedImage bufferedImage : linesAsBufferedImages) {
-            int imgHeight = bufferedImage.getHeight();
-            int imgWidth = bufferedImage.getWidth();
-            String[][] rawLine = new String[imgHeight][imgWidth];
-            for (int y = 0; y < imgHeight; y++) {
-                for (int x = 0; x < imgWidth; x++) {
-                    rawLine[y][x] = bufferedImage.getRGB(x, y) != -1 ? normalBlock : null;
+        String[] rawLines = text.split("\\\\n", -1);
+        int spaceBetween = Math.max(0, textInstance.getLineSpacing());
+
+        synchronized (RASTER_LOCK) {
+            int lineHeight;
+            int ascent;
+            int maxLineW = 1;
+            int[] lineWidths = new int[rawLines.length];
+
+            Graphics2D mg = scratchCanvas.createGraphics();
+            try {
+                mg.setFont(font);
+                FontMetrics fm = mg.getFontMetrics();
+                lineHeight = Math.max(1, fm.getHeight());
+                ascent = fm.getAscent();
+                for (int i = 0; i < rawLines.length; i++) {
+                    int w = fm.stringWidth(rawLines[i]);
+                    lineWidths[i] = w;
+                    if (w > maxLineW) {
+                        maxLineW = w;
+                    }
+                }
+            } finally {
+                mg.dispose();
+            }
+
+            // Generous padding prevents overhanging italic/script glyphs (Pacifico, Lobster, Bangers, etc.) from clipping
+            int padX = Math.max(8, fontSize / 2);
+            int padY = Math.max(4, fontSize / 4);
+            int paddedLineH = lineHeight + padY * 2;
+            int paddedMaxW = maxLineW + padX * 2;
+
+            // Draw all lines stacked in a single reused canvas so we only create ONE Graphics2D total
+            int nonEmptyCount = 0;
+            for (int w : lineWidths) {
+                if (w > 0) nonEmptyCount++;
+            }
+            int neededH = Math.max(paddedLineH, nonEmptyCount * paddedLineH);
+            ensureScratchCanvas(paddedMaxW, neededH);
+
+            int stride = scratchCanvas.getWidth();
+            int[] pixels = scratchPixels;
+
+            // Clear only the exact rectangle we will draw into
+            for (int r = 0; r < neededH; r++) {
+                int off = r * stride;
+                Arrays.fill(pixels, off, off + paddedMaxW, 0);
+            }
+
+            if (nonEmptyCount > 0) {
+                Graphics2D g = scratchCanvas.createGraphics();
+                try {
+                    g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
+                    g.setFont(font);
+                    g.setColor(Color.WHITE);
+                    int band = 0;
+                    for (int i = 0; i < rawLines.length; i++) {
+                        if (lineWidths[i] > 0) {
+                            g.drawString(rawLines[i], padX, band * paddedLineH + padY + ascent);
+                            band++;
+                        }
+                    }
+                } finally {
+                    g.dispose();
                 }
             }
-            String[][] trimmed = trimGrid(rawLine);
-            if (trimmed[0].length > maxWidth) {
-                maxWidth = trimmed[0].length;
-            }
-            lines.add(trimmed);
-        }
 
-        return combineLines(lines, textInstance, maxWidth);
-    }
+            List<RasterBand> bands = new ArrayList<>(rawLines.length);
+            int maxTrimmedWidth = 1;
+            int totalHeight = 0;
+            int band = 0;
 
-    /**
-     * Single-pass O(W*H) bounding-box trim of empty border rows and columns.
-     * Replaces repeated per-row/per-column array copies and safely handles all-empty lines.
-     */
-    private static String[][] trimGrid(String[][] grid) {
-        if (grid.length == 0 || grid[0].length == 0) {
-            return new String[1][1];
-        }
-        int height = grid.length;
-        int width = grid[0].length;
+            for (int i = 0; i < rawLines.length; i++) {
+                int w = lineWidths[i];
+                if (w <= 0) {
+                    int blankH = Math.max(1, fontSize / 2);
+                    bands.add(new RasterBand(false, 0, 0, blankH, 1));
+                    totalHeight += blankH;
+                    continue;
+                }
 
-        int minRow = height;
-        int maxRow = -1;
-        int minCol = width;
-        int maxCol = -1;
+                int bandTop = band * paddedLineH;
+                int scanW = w + padX * 2;
+                band++;
 
-        for (int r = 0; r < height; r++) {
-            String[] row = grid[r];
-            for (int c = 0; c < width; c++) {
-                if (row[c] != null) {
-                    if (r < minRow) minRow = r;
-                    if (r > maxRow) maxRow = r;
-                    if (c < minCol) minCol = c;
-                    if (c > maxCol) maxCol = c;
+                int minRow = paddedLineH;
+                int maxRow = -1;
+                int minCol = scanW;
+                int maxCol = -1;
+                for (int r = 0; r < paddedLineH; r++) {
+                    int rowOffset = (bandTop + r) * stride;
+                    for (int c = 0; c < scanW; c++) {
+                        if (pixels[rowOffset + c] != 0) {
+                            if (r < minRow) minRow = r;
+                            if (r > maxRow) maxRow = r;
+                            if (c < minCol) minCol = c;
+                            if (c > maxCol) maxCol = c;
+                        }
+                    }
+                }
+
+                if (maxRow < minRow || maxCol < minCol) {
+                    int blankH = Math.max(1, lineHeight / 2);
+                    bands.add(new RasterBand(false, 0, 0, blankH, 1));
+                    totalHeight += blankH;
+                } else {
+                    int trimmedH = maxRow - minRow + 1;
+                    int trimmedW = maxCol - minCol + 1;
+                    if (trimmedW > maxTrimmedWidth) {
+                        maxTrimmedWidth = trimmedW;
+                    }
+                    bands.add(new RasterBand(true, bandTop + minRow, minCol, trimmedH, trimmedW));
+                    totalHeight += trimmedH;
                 }
             }
-        }
 
-        if (maxRow < minRow || maxCol < minCol) {
-            // Blank/whitespace-only line: preserve vertical spacer safely
-            return new String[Math.max(1, height / 2)][1];
-        }
+            if (rawLines.length > 1) {
+                totalHeight += spaceBetween * (rawLines.length - 1);
+            }
+            totalHeight = Math.max(1, totalHeight);
 
-        int newHeight = maxRow - minRow + 1;
-        int newWidth = maxCol - minCol + 1;
-        String[][] result = new String[newHeight][newWidth];
-        for (int r = 0; r < newHeight; r++) {
-            System.arraycopy(grid[minRow + r], minCol, result[r], 0, newWidth);
+            String[][] result = new String[totalHeight][maxTrimmedWidth];
+            int destRow = 0;
+            for (int i = 0; i < bands.size(); i++) {
+                RasterBand b = bands.get(i);
+                if (b.hasPixels) {
+                    for (int r = 0; r < b.trimmedH; r++) {
+                        int srcOffset = (b.srcRowStart + r) * stride + b.srcColStart;
+                        String[] targetRow = result[destRow + r];
+                        for (int c = 0; c < b.trimmedW; c++) {
+                            if (pixels[srcOffset + c] != 0) {
+                                targetRow[c] = normalBlock;
+                            }
+                        }
+                    }
+                }
+                destRow += b.trimmedH;
+                if (i < bands.size() - 1) {
+                    destRow += spaceBetween;
+                }
+            }
+            return result;
         }
-        return result;
     }
 
     private static String[][] combineLines(List<String[][]> lines, TextInstance textInstance, int width) {
@@ -234,26 +336,40 @@ public final class GenerateUtil {
     }
 
     public static CurrentEditedText getPlayersWantedTextToEdit(Player player) {
-        Map<UUID, Cuboid> cuboids = GeneratedTextsManager.getCachedCuboids();
-        if (cuboids.isEmpty()) {
+        Map<UUID, Cuboid> allCuboids = GeneratedTextsManager.getCachedCuboids();
+        if (allCuboids.isEmpty()) {
+            return null;
+        }
+
+        // Pre-filter cuboids to only those in the player's current world
+        String worldName = player.getWorld().getName();
+        List<Map.Entry<UUID, Cuboid>> worldCuboids = new ArrayList<>();
+        for (Map.Entry<UUID, Cuboid> entry : allCuboids.entrySet()) {
+            if (entry.getValue().getWorldName().equals(worldName)) {
+                worldCuboids.add(entry);
+            }
+        }
+        if (worldCuboids.isEmpty()) {
             return null;
         }
 
         Location eye = player.getEyeLocation();
         Vector direction = eye.getDirection().normalize();
         int range = PlayerSettingsManager.getPlacementRange(player.getUniqueId());
+        double eyeX = eye.getX();
+        double eyeY = eye.getY();
+        double eyeZ = eye.getZ();
+        double dirX = direction.getX();
+        double dirY = direction.getY();
+        double dirZ = direction.getZ();
 
         for (int i = 1; i <= range; i++) {
-            double px = eye.getX() + direction.getX() * i;
-            double py = eye.getY() + direction.getY() * i;
-            double pz = eye.getZ() + direction.getZ() * i;
-            int bx = (int) Math.floor(px);
-            int by = (int) Math.floor(py);
-            int bz = (int) Math.floor(pz);
+            int bx = (int) Math.floor(eyeX + dirX * i);
+            int by = (int) Math.floor(eyeY + dirY * i);
+            int bz = (int) Math.floor(eyeZ + dirZ * i);
 
-            for (Map.Entry<UUID, Cuboid> entry : cuboids.entrySet()) {
-                Cuboid cuboid = entry.getValue();
-                if (cuboid.getWorldName().equals(player.getWorld().getName()) && cuboid.contains(bx, by, bz)) {
+            for (Map.Entry<UUID, Cuboid> entry : worldCuboids) {
+                if (entry.getValue().contains(bx, by, bz)) {
                     TextInstance instance = GeneratedTextsManager.getTextInstance(entry.getKey());
                     if (instance != null) {
                         return new CurrentEditedText(player, instance);
@@ -336,7 +452,6 @@ public final class GenerateUtil {
         return line;
     }
 
-    // Currently allowed a-z 0-9 .,;:?!'\
     public static boolean isNotTextValidForSpecificFontSize(String text) {
         if (text == null || text.isEmpty()) {
             return true;
@@ -392,5 +507,18 @@ public final class GenerateUtil {
             case '\\' -> specificFontSize.getBackslash(textInstance.getBlock(), textInstance.getDirection());
             default -> null;
         };
+    }
+
+    private record FontKey(String name, int style, int size, boolean underline) {
+    }
+
+    private record RenderKey(String text, String fontName, int fontSize, int fontStyle,
+                             boolean underline, int lineSpacing, String blockName, Direction smallFontDir) {
+    }
+
+    private record RasterBand(boolean hasPixels, int srcRowStart, int srcColStart, int trimmedH, int trimmedW) {
+    }
+
+    public record RenderedText(String[][] blocks, List<GreedyMesher.MeshRect> rects) {
     }
 }
